@@ -271,7 +271,7 @@ cache. See the [storage guide](storage.md) for how each choice behaves.
 | Field | Default | Limits | Meaning |
 | --- | --- | --- | --- |
 | `localCopyRoot` | `null` | A dedicated local folder | Keeps a complete local copy of the collection, which the clip drive records into. Required for an rclone primary. Leave `null` in local mode, where `remote` is already local. |
-| `recordDirectly` | `false` | `true` or `false` | With an SMB library, records directly to `localCopyRoot` on this PC. `captureFolder` still identifies shared clip paths on every PC. |
+| `recordDirectly` | `false` | `true` or `false` | Records directly to `localCopyRoot` on this PC. `captureFolder` still identifies shared clip paths on every PC. |
 | `rcloneConfigPath` | `null` | A local file outside media, cache and coordination folders | rclone credential file. Required for cloud copies and for an rclone primary. |
 | `targets` | `[]` | At most 8 | Cloud copies; see below. |
 | `conflictPolicy` | `"STOP"` | `"STOP"` or `"VERSION"` | What to do when a destination already has a different file. `"STOP"` refuses; `"VERSION"` moves the old file into `.medal-sync-history/` first. See [verification, conflicts and recovery](storage.md#verification-conflicts-and-recovery). |
@@ -290,7 +290,7 @@ Each entry in `targets`:
 | `remote` | Required | A named rclone remote and a dedicated folder, such as `onedrive:MedalSync`. Not a provider's root, and not overlapping another target or the primary. The library ID is added to the path automatically. |
 | `required` | `false` | `true` means this copy must verify before every handoff. Otherwise a failed or offline copy is retried later; see [offline storage](storage.md#offline-storage). |
 
-For an existing SMB library, enable direct recording while the library is **Ready**
+Enable direct recording while the library is **Ready**
 and the old clip drive is stopped. Set `localCopyRoot` to the exact folder where
 Medal should record and keep `captureFolder` set to the shared library path.
 Use an empty folder or a verified local copy marked for this library.

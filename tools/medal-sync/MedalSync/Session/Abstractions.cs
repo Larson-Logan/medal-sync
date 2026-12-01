@@ -36,6 +36,9 @@ internal interface ILocalLibrary
 
     LibrarySnapshot Read();
 
+    /// <summary>Whether the local DB is an exact device-specific projection of the supplied shared snapshot.</summary>
+    bool MatchesLocalProjection(LibrarySnapshot snapshot) => false;
+
     /// <summary>
     /// Empty replacement requires a checked committed history or explicit replacement review.
     /// <paramref name="keepBackup"/> keeps the backup out of the automatic prune; see <see cref="RestoreOptions.KeepBackup"/>.

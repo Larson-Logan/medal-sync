@@ -14,13 +14,33 @@ internal sealed class SqliteLocalLibrary(string databasePath, string accountId, 
     public LibrarySnapshot Read()
     {
         if (directCapture is null) return LibraryDatabase.ReadSnapshot(databasePath, AccountId);
+        var (snapshot, capture) = ReadDeviceSnapshot();
+        return Rebase(snapshot, capture, sharedCapture);
+    }
+
+    public bool MatchesLocalProjection(LibrarySnapshot snapshot)
+    {
+        if (directCapture is null) return false;
+        var (local, capture) = ReadDeviceSnapshot();
+        // The projection can lose the shared spelling of a path on the round trip. An exact
+        // local match still proves the DB contains only the committed library.
+        return capture is not null && local.Digest() == Rebase(snapshot, sharedCapture, capture).Digest();
+    }
+
+    private (LibrarySnapshot Snapshot, WindowsPath? Capture) ReadDeviceSnapshot()
+    {
         using var connection = LibraryDatabase.OpenReadOnly(databasePath);
         using var transaction = connection.BeginTransaction(deferred: true);
         var schema = MedalSchema.Read(connection, transaction);
         MedalSchema.RequireSupported(schema, databasePath);
         var snapshot = LibraryDatabase.ReadSnapshot(connection, transaction, AccountId, schema);
-        return WindowsPath.TryParse(ReadCaptureFolder(connection, transaction), out var capture, out _) && capture.Equals(directCapture)
-            ? Rebase(snapshot, directCapture, sharedCapture) : snapshot;
+        // A reviewed storage migration may pick a new local folder. Read the paths under
+        // the existing device setting so launch can still recognize the shared snapshot.
+        if (sharedCapture is not null && WindowsPath.TryParse(ReadCaptureFolder(connection, transaction), out var capture, out _)
+            && capture.Segments.Count > 0 && !capture.Root.StartsWith(@"\\", StringComparison.Ordinal)
+            && !capture.IsWithin(sharedCapture) && !sharedCapture.IsWithin(capture))
+            return (snapshot, capture);
+        return (snapshot, null);
     }
 
     public RestoreResult Restore(LibrarySnapshot snapshot, bool allowEmptyReplacement = false, bool keepBackup = false)

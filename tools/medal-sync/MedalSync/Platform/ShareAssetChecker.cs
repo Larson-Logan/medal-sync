@@ -47,24 +47,24 @@ internal sealed class ShareAssetChecker(WindowsPath capture, WindowsPath serverC
 
     public AssetReport ThroughMount(LibrarySnapshot snapshot) =>
         AssetInventory.Check(AssetInventory.Collect(snapshot), [capture],
-            directCapture is null ? probe : new RebasingProbe(capture, directCapture, probe));
+            directCapture is null ? probe : new RebasingFileProbe(capture, directCapture, probe));
 
     public AssetReport OnServer(LibrarySnapshot snapshot) =>
-        AssetInventory.Check(AssetInventory.Collect(snapshot), [capture], new RebasingProbe(capture, serverCapture, probe));
+        AssetInventory.Check(AssetInventory.Collect(snapshot), [capture], new RebasingFileProbe(capture, serverCapture, probe));
 
     public bool ExistsOnServer(string capturePath) =>
         WindowsPath.TryParse(capturePath, out var path, out _) && path.IsWithin(capture)
-        && new RebasingProbe(capture, serverCapture, probe).Probe(path, capture) is { Exists: true, IsDirectory: false, HasReparsePoint: false };
+        && new RebasingFileProbe(capture, serverCapture, probe).Probe(path, capture) is { Exists: true, IsDirectory: false, HasReparsePoint: false };
 
     public long? SizeOnServer(string capturePath) =>
         WindowsPath.TryParse(capturePath, out var path, out _) && path.IsWithin(capture)
-        && new RebasingProbe(capture, serverCapture, probe).Probe(path, capture) is { Exists: true, IsDirectory: false, HasReparsePoint: false } found
+        && new RebasingFileProbe(capture, serverCapture, probe).Probe(path, capture) is { Exists: true, IsDirectory: false, HasReparsePoint: false } found
             ? found.Length : null;
+}
 
-    private sealed class RebasingProbe(WindowsPath from, WindowsPath to, IFileProbe inner) : IFileProbe
-    {
-        public FileProbeResult Probe(WindowsPath path, WindowsPath root) => inner.Probe(path.Rebase(from, to), root.Rebase(from, to));
+internal sealed class RebasingFileProbe(WindowsPath from, WindowsPath to, IFileProbe inner) : IFileProbe
+{
+    public FileProbeResult Probe(WindowsPath path, WindowsPath root) => inner.Probe(path.Rebase(from, to), root.Rebase(from, to));
 
-        public IFileProbe ForBatch() => new RebasingProbe(from, to, inner.ForBatch());
-    }
+    public IFileProbe ForBatch() => new RebasingFileProbe(from, to, inner.ForBatch());
 }

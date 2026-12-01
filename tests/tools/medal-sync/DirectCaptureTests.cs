@@ -27,7 +27,7 @@ public sealed class DirectCaptureTests : IDisposable
     {
         string db = fixture.CreateLibrary("pc");
         MedalFixture.AddContent(db, "old", @"M:\Clips\Game\old.mp4", @"M:\Clips\Thumbs\old.jpg",
-            """{"title":"Old","keyboardOverlayFilePath":"M:\\Clips\\Temp\\old.json","remoteContent":{"path":"M:\\Clips\\Game\\old.mp4"}}""");
+            """{"title":"Café 🎮","label":"\u00e9","keyboardOverlayFilePath":"M:\\Clips\\Temp\\old.json","remoteContent":{"path":"M:\\Clips\\Game\\old.mp4"}}""");
         var config = Config();
         var direct = config.RecordingCapture;
         var library = new SqliteLocalLibrary(db, MedalFixture.AccountId, fixture.PathFor("backups"), new SystemClock(),
@@ -94,5 +94,61 @@ public sealed class DirectCaptureTests : IDisposable
         Assert.Throws<UnsafeOperationException>(() => LibraryRestorer.Restore(db, replacement, options, DateTimeOffset.UtcNow));
         Assert.Equal(original.Digest(), LibraryDatabase.ReadSnapshot(db, MedalFixture.AccountId).Digest());
         Assert.Equal(@"M:\Clips\", new SqliteLocalLibrary(db, MedalFixture.AccountId, fixture.Root, new SystemClock()).CaptureFolder());
+    }
+
+    [Fact]
+    public void CloudMigrationCanKeepDirectRecordingOrSelectAnotherLocalFolder()
+    {
+        var source = Config();
+        var target = source with
+        {
+            StorageMode = StorageMode.Cloud,
+            Remote = "drive:Clips",
+            CloudJournalId = "test-journal-id",
+            CoordinationRoot = fixture.PathFor("cloud-history"),
+            Replication = source.Replication! with { RcloneConfigPath = fixture.PathFor("rclone.conf") },
+        };
+        target.Validate();
+        Assert.Equal(source.RecordingCapture, target.RecordingCapture);
+
+        string db = fixture.CreateLibrary("pc");
+        MedalFixture.AddContent(db, "clip", @"M:\Clips\clip.mp4");
+        string backups = fixture.PathFor("backups");
+        var clock = new SystemClock();
+        var before = LibraryDatabase.ReadSnapshot(db, MedalFixture.AccountId);
+        new SqliteLocalLibrary(db, MedalFixture.AccountId, backups, clock, sharedCapture: Shared, directCapture: source.RecordingCapture)
+            .Restore(before);
+
+        target = target with { Replication = target.Replication! with { LocalCopyRoot = fixture.PathFor("other-recording-folder") } };
+        target.Validate();
+        var library = new SqliteLocalLibrary(db, MedalFixture.AccountId, backups, clock, sharedCapture: Shared, directCapture: target.RecordingCapture);
+        Assert.Equal(before.Digest(), library.Read().Digest());
+        library.Restore(before);
+        Assert.Equal(target.RecordingCapture.Display + "\\", library.CaptureFolder());
+        Assert.Equal(before.Digest(), library.Read().Digest());
+
+        var state = new LocalState(fixture.PathFor("state"));
+        var checker = PrimaryStorage.Checker(target, state);
+        Directory.CreateDirectory(target.RecordingCapture.Display);
+        File.WriteAllText(target.RecordingCapture.Append("clip.mp4").Display, "synthetic clip");
+        Assert.Empty(checker.ThroughMount(before).Blocking);
+    }
+
+    [Fact]
+    public void LocalProjectionRecognizesACommittedSnapshotWithAlternatePathSpelling()
+    {
+        string db = fixture.CreateLibrary("pc");
+        MedalFixture.AddContent(db, "clip", "m:/clips/Game/clip.mp4");
+        var direct = Config().RecordingCapture;
+        var library = new SqliteLocalLibrary(db, MedalFixture.AccountId, fixture.PathFor("backups"), new SystemClock(),
+            sharedCapture: Shared, directCapture: direct);
+        var committed = library.Read();
+
+        library.Restore(committed);
+        Assert.NotEqual(committed.Digest(), library.Read().Digest());
+        Assert.True(library.MatchesLocalProjection(committed));
+
+        MedalFixture.AddContent(db, "unshared", direct.Append("unsynced.mp4").Display);
+        Assert.False(library.MatchesLocalProjection(committed));
     }
 }

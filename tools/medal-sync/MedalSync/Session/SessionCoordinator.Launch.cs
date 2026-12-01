@@ -500,7 +500,7 @@ internal sealed partial class SessionCoordinator
         if (options.ReplaceLocalLibrary) return;
         var local = library.Read();
         string digest = local.Digest();
-        if (digest == target.Manifest.SnapshotDigest) return;
+        if (digest == target.Manifest.SnapshotDigest || library.MatchesLocalProjection(target.Snapshot)) return;
         if (local.RowCount("contents") == 0 && local.RowCount("deleted_contents") == 0) return;
         bool pruned = false;
         GenerationRetention? retention = null;
