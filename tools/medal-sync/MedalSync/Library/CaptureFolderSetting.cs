@@ -1,5 +1,6 @@
 using System.Text.Json;
 using MedalSync.Util;
+using Microsoft.Data.Sqlite;
 
 namespace MedalSync.Library;
 
@@ -11,9 +12,15 @@ internal static class CaptureFolderSetting
     {
         using var connection = LibraryDatabase.OpenReadWrite(database);
         using var transaction = connection.BeginTransaction(deferred: false);
+        Change(connection, transaction, expected, destination);
+        transaction.Commit();
+    }
+
+    internal static void Change(SqliteConnection connection, SqliteTransaction transaction, string expected, string destination)
+    {
         string? current = JsonSerializer.Deserialize<string>(LibraryDatabase.ReadSetting(connection, transaction, "ClipFolder") ?? "null");
         if (current is null || !WindowsPath.Parse(current).Equals(WindowsPath.Parse(expected)))
-            throw new UnsafeOperationException("The capture folder changed since enrollment was reviewed.");
+            throw new UnsafeOperationException("The capture folder changed since the library was reviewed.");
         var before = OtherSettings();
         using (var command = MedalSchema.Command(connection, transaction, "UPDATE key_values SET value=jsonb($path) WHERE key='ClipFolder'"))
         {
@@ -24,8 +31,6 @@ internal static class CaptureFolderSetting
         string? readback = JsonSerializer.Deserialize<string>(LibraryDatabase.ReadSetting(connection, transaction, "ClipFolder") ?? "null");
         if (readback is null || !WindowsPath.Parse(readback).Equals(WindowsPath.Parse(destination)))
             throw new UnsafeOperationException("Capture folder readback failed.");
-        transaction.Commit();
-
         List<string> OtherSettings()
         {
             using var command = MedalSchema.Command(connection, transaction, "SELECT key, hex(value), typeof(value) FROM key_values WHERE key <> 'ClipFolder' ORDER BY key");

@@ -94,7 +94,7 @@ internal static class StorageMigrationCommands
             if (Hashing.Sha256File(state.ConfigPath) != fingerprint || state.ExistingDevice().DeviceId != device.DeviceId)
                 throw new UnsafeOperationException("The configuration or device identity changed. Restore the reviewed setup before retrying.");
             string sessions = Path.Combine(state.Root, "sessions");
-            if (Directory.Exists(source.DriveRoot.Display) || Directory.Exists(sessions) && Directory.EnumerateFiles(sessions, "*.json").Any())
+            if (source.ClipDriveExists() || Directory.Exists(sessions) && Directory.EnumerateFiles(sessions, "*.json").Any())
                 throw new UnsafeOperationException("Finish the local session and stop the clip drive before migrating.");
             foreach (string name in new[] { "Medal", "MedalEncoder", "MedalRecorder" })
             {

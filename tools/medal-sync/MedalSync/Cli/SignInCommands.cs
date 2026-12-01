@@ -67,7 +67,7 @@ internal static class SignInCommands
         IDisposable instance;
         try { instance = SessionCommands.SingleInstance(); }
         catch (UnsafeOperationException) { throw SessionRunning(); }
-        if (config is not null && Directory.Exists(config.DriveRoot.Display))
+        if (config?.ClipDriveExists() == true)
         {
             instance.Dispose();
             throw SessionRunning();

@@ -12,13 +12,14 @@ internal static class StorageReadiness
     {
         var problems = new List<string>();
         // An rclone primary is a provider folder, not a path on this PC; its credentials are checked below.
-        var folders = new List<string> { config.CoordinationRoot, config.CacheRoot };
+        var folders = new List<string> { config.CoordinationRoot };
+        if (!config.RecordsDirectly) folders.Add(config.CacheRoot);
         if (!config.PrimaryIsRclone) folders.Insert(0, config.Remote);
         if (config.Replication?.LocalCopyRoot is { } copy) folders.Add(copy);
         foreach (string folder in folders)
             if (!folderExists(folder))
                 problems.Add($"Storage folder is unavailable: '{folder}'. Create the dedicated folder or reconnect the share, then review again.");
-        if (describe(config.CacheRoot) is { } cache)
+        if (!config.RecordsDirectly && describe(config.CacheRoot) is { } cache)
         {
             problems.AddRange(StorageVolume.Problems(StorageRole.Cache, config.CacheRoot, cache));
             if (cache.FreeBytes < ((long)config.Mount.MinFreeGiB << 30))

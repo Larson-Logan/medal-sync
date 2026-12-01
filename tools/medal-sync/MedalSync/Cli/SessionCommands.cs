@@ -139,7 +139,12 @@ internal static class SessionCommands
             output.WriteLine(report.ToJson());
             return 0;
         }
-        output.WriteLine(StatusText.For(journal, device ?? DesktopStatus.NoDevice, Directory.Exists(config.DriveRoot.Display)));
+        if (config.RecordsDirectly && journal.State == OwnershipState.Active && journal.Owner?.DeviceId == device?.DeviceId)
+        {
+            var desktop = DesktopStatus.Read(state, config.LibraryId, journal, device, (supervisorRunning ?? AnotherInstanceRunning)(), now, cloudChecks);
+            output.WriteLine($"{desktop.Title}: {desktop.NextAction}");
+        }
+        else output.WriteLine(StatusText.For(journal, device ?? DesktopStatus.NoDevice, config.ClipDriveExists()));
         if (nameAdvice is not null) output.WriteLine(nameAdvice);
         foreach (var request in store.PendingRequests(now)) output.WriteLine($"Waiting to switch: {request.Device.DisplayName} since {request.RequestedAt:yyyy-MM-dd HH:mm} UTC.");
         foreach (var request in store.StaleRequests(now))
@@ -187,6 +192,11 @@ internal static class SessionCommands
     {
         const string placeholder = "<session>";
         var config = MedalSyncConfig.Load(state.ConfigPath);
+        if (config.RecordsDirectly)
+        {
+            output.WriteLine($"Medal records directly to {config.RecordingCapture.Display}.");
+            return 0;
+        }
         string sample = new('0', 32);
         var settings = config.MountSettings(sample, Path.Combine(state.LogDirectory, $"rclone-{sample}.log"));
         var shown = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -581,7 +591,7 @@ internal static class SessionCommands
         {
             if (Hashing.Sha256File(state.ConfigPath) != fingerprint || state.ExistingDevice().DeviceId != device.DeviceId)
                 throw new UnsafeOperationException("Configuration or device identity changed; review recovery again.");
-            if (new MedalProcess(install).IsRunning() || Directory.Exists(config.DriveRoot.Display))
+            if (new MedalProcess(install).IsRunning() || config.ClipDriveExists())
                 throw new UnsafeOperationException("Quit Medal normally and stop its clip drive through session recovery before recovering an orphan login.");
         });
         output.WriteLine(recovery.Run(session, apply));
@@ -684,12 +694,12 @@ internal static class SessionCommands
     private static SpacePressureMonitor SpaceMonitor(MedalSyncConfig config, double bitrate)
     {
         var (warning, critical) = SpacePressureMonitor.Thresholds(config.Mount.MinFreeGiB, config.Mount.SpaceWarningGiB);
-        List<WatchedFolder> folders = [new("SSD cache", config.CacheRoot)];
+        List<WatchedFolder> folders = config.RecordsDirectly ? [] : [new("SSD cache", config.CacheRoot)];
         if (config.PersistentMediaRoot is { } persistent) folders.Add(new("persistent clip folder", persistent));
         return new SpacePressureMonitor(folders, warning, critical, StorageVolume.Describe, bitrate);
     }
 
-    private static (SessionCoordinator, RcloneClipMount) Coordinator(Context context, CoordinationStore store, bool acceptChanges,
+    private static (SessionCoordinator, IClipMount) Coordinator(Context context, CoordinationStore store, bool acceptChanges,
         bool replaceLocal = false, Func<LibraryChangeReview, bool>? reviewLibraryChanges = null, SessionShutdown? shutdown = null,
         string? launchLink = null, Action<SessionProgress>? progress = null, Func<LaunchPreflight>? preflight = null, bool askOwnerToSwitch = true)
     {
@@ -700,19 +710,23 @@ internal static class SessionCommands
             bitrate = double.TryParse(LibraryDatabase.ReadSetting(connection, null, "Bitrate"), System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out double b) && b > 0 ? b : throw new UnsafeOperationException("Medal's recording bitrate is not set.");
         }
-        var mount = new RcloneClipMount(context.Config, context.State, bitrate, clock);
+        var config = context.Config;
+        IClipMount mount = config.RecordsDirectly
+            ? new DirectClipStorage(config, context.State, bitrate)
+            : new RcloneClipMount(config, context.State, bitrate, clock);
         var library = new SqliteLocalLibrary(context.Install.DatabasePath, context.Install.AccountId, context.State.BackupDirectory, clock,
-            context.Config.StorageMode == StorageMode.Cloud ? context.Config.CaptureFolder : null);
+            config.StorageMode == StorageMode.Cloud ? config.CaptureFolder : null,
+            config.RecordsDirectly ? config.Capture : null, config.RecordsDirectly ? config.RecordingCapture : null);
         var checker = PrimaryStorage.Checker(context.Config, context.State, () => shutdown?.RequireTime());
         var idle = new WindowsIdle();
         var idleMedia = new IdleMediaSync(context.Config, context.State, clock);
-        var options = new SessionOptions(context.Device, context.Config.Capture, context.Install.Versions,
+        var options = new SessionOptions(context.Device, config.RecordingCapture, context.Install.Versions,
             TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(5), acceptChanges, replaceLocal)
         {
             EnrollmentFolder = EnrollmentOwnership.PendingFolder(context.State.Root),
             AskOwnerToSwitch = askOwnerToSwitch,
         };
-        return (new SessionCoordinator(store, library, mount, new MedalProcess(context.Install, launchLink, capture: context.Config.Capture), checker, clock, options,
+        return (new SessionCoordinator(store, library, mount, new MedalProcess(context.Install, launchLink, capture: config.RecordingCapture), checker, clock, options,
             () => NativeBackupCompatibility.Prepare(context.Config, context.Install, context.State),
             reviewLibraryChanges is null ? null : review =>
             {

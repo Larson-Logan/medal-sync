@@ -21,10 +21,20 @@ internal static class CapacityAdmission
     public static IReadOnlyList<CapacityVerdict> ForRecording(MedalSyncConfig config, string cacheFolder, double bitrateMbps,
         long pendingUploadBytes, Func<string, VolumeInfo?> describe)
     {
+        long reserve = (long)config.Mount.MinFreeGiB << 30;
+        var duration = TimeSpan.FromHours(config.MaxSessionHours);
+        if (config.RecordsDirectly)
+        {
+            string folder = config.RecordingCapture.Display;
+            var volume = StorageVolume.RequirePresent(folder, "persistent clip storage", describe);
+            if (volume.Kind == VolumeKind.Network)
+                throw new UnsafeOperationException("Direct recording requires a local disk. Choose a local folder for localCopyRoot.");
+            StorageVolume.RequireSuitable(StorageRole.Media, folder, volume);
+            return [Evaluate(new CapacityInputs(volume.FreeBytes, reserve, bitrateMbps, duration, 0))];
+        }
         var cache = StorageVolume.RequirePresent(cacheFolder, "the SSD cache", describe);
         StorageVolume.RequireSuitable(StorageRole.Cache, config.CacheRoot, cache);
-        var inputs = new CapacityInputs(cache.FreeBytes, (long)config.Mount.MinFreeGiB << 30, bitrateMbps,
-            TimeSpan.FromHours(config.MaxSessionHours), pendingUploadBytes);
+        var inputs = new CapacityInputs(cache.FreeBytes, reserve, bitrateMbps, duration, pendingUploadBytes);
         if (config.PersistentMediaRoot is not { } persistent) return [Evaluate(inputs)];
         var media = StorageVolume.RequirePresent(persistent, "persistent clip storage", describe);
         StorageVolume.RequireSuitable(StorageRole.Media, persistent, media);

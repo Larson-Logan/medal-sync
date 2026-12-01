@@ -15,10 +15,12 @@ internal static class PrimaryStorage
     /// <summary>The checker for this configuration's primary: a share or local folder, or a named rclone remote.</summary>
     public static IAssetChecker Checker(MedalSyncConfig config, LocalState state, Action? requireTime = null) => config.PrimaryIsRclone
         ? new RcloneAssetChecker(config, state, requireTime: requireTime)
-        : new ShareAssetChecker(config.Capture, config.ServerCapture, config.LibraryId, new FileSystemProbe());
+        : new ShareAssetChecker(config.Capture, config.ServerCapture, config.LibraryId, new FileSystemProbe(),
+            config.RecordsDirectly ? config.RecordingCapture : null);
 }
 
-internal sealed class ShareAssetChecker(WindowsPath capture, WindowsPath serverCapture, string libraryId, IFileProbe probe) : IAssetChecker
+internal sealed class ShareAssetChecker(WindowsPath capture, WindowsPath serverCapture, string libraryId, IFileProbe probe,
+    WindowsPath? directCapture = null) : IAssetChecker
 {
     public void RequireServer()
     {
@@ -44,7 +46,8 @@ internal sealed class ShareAssetChecker(WindowsPath capture, WindowsPath serverC
     }
 
     public AssetReport ThroughMount(LibrarySnapshot snapshot) =>
-        AssetInventory.Check(AssetInventory.Collect(snapshot), [capture], probe);
+        AssetInventory.Check(AssetInventory.Collect(snapshot), [capture],
+            directCapture is null ? probe : new RebasingProbe(capture, directCapture, probe));
 
     public AssetReport OnServer(LibrarySnapshot snapshot) =>
         AssetInventory.Check(AssetInventory.Collect(snapshot), [capture], new RebasingProbe(capture, serverCapture, probe));

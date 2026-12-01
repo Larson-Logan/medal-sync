@@ -53,6 +53,8 @@ internal interface IClipMount
 {
     bool IsRunning { get; }
 
+    void Attach(string session) { }
+
     /// <summary>
     /// Starts the mount with this session's cache folder, reusing it if it already
     /// exists. Only a recording start must prove the SSD can hold a whole session;

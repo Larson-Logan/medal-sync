@@ -54,7 +54,7 @@ internal sealed class ConfigurationReview
         + $"PC display name: {Config.DeviceLabel ?? "computer and user name"} (ownership ID unchanged)\r\n"
         + $"Storage mode: {Config.StorageMode}\r\nStorage: {Config.Remote}\r\nCoordination: {Config.CoordinationRoot}\r\n"
         + (Config.StorageMode == StorageMode.Cloud ? $"Cloud journal ID: {Config.CloudJournalId} (reuse on every PC)\r\n" : "")
-        + $"Capture: {Config.CaptureFolder} (drive {Config.Capture.Root})\r\nCache: {Config.CacheRoot}\r\n"
+        + $"Capture: {Config.RecordingCapture.Display}\r\nCache: {Config.CacheRoot}\r\n"
         + $"Cache limit: {Config.Mount.CacheMaxGiB} GiB; minimum free space: {Config.Mount.MinFreeGiB} GiB; planned session: {Config.MaxSessionHours} hours\r\n"
         + $"Persistent local copy: {Config.Replication?.LocalCopyRoot ?? "none"}\r\n"
         + $"Cloud targets: {string.Join(", ", Config.Replication?.Targets.Select(t => t.Name + " = " + t.Remote + " (" + Requirement(t.Required) + ")") ?? [])}\r\n"

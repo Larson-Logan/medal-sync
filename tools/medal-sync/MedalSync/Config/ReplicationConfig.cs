@@ -25,6 +25,10 @@ internal sealed record ReplicationConfig(string? LocalCopyRoot, string? RcloneCo
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public bool? PrefetchWhileIdle { get; init; }
+
+    /// <summary>Use LocalCopyRoot as Medal's capture folder, without mounting a virtual drive.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RecordDirectly { get; init; }
     public int? BandwidthLimitMiB { get; init; }
     public ReplicaConflictPolicy ConflictPolicy { get; init; } = ReplicaConflictPolicy.Stop;
 
@@ -48,6 +52,8 @@ internal sealed record ReplicationConfig(string? LocalCopyRoot, string? RcloneCo
         if (BandwidthLimitMiB is < 1 or > 10000) yield return "bandwidthLimitMiB must be 1 to 10000, or null for unlimited";
         if (!Enum.IsDefined(ConflictPolicy)) yield return "replication conflictPolicy is not supported";
         if (!Enum.IsDefined(CredentialCheck)) yield return "replication credentialCheck must be \"WARN\" or \"REFUSE\"";
+        if (RecordDirectly && (LocalCopyRoot is null || config.StorageMode != StorageMode.Server || config.PrimaryIsRclone))
+            yield return "replication.recordDirectly requires a persistent local copy and an SMB library";
         WindowsPath.TryParse(config.CaptureFolder, out var capture, out _);
         if (Targets is null) { yield return "replication targets must be an array"; yield break; }
         if (Targets.Count > 8) yield return "at most 8 replication targets are supported";

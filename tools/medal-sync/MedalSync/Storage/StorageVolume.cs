@@ -93,7 +93,8 @@ internal static class StorageVolume
     {
         if (config is null) return [];
         describe ??= Describe;
-        var folders = new List<(StorageRole Role, string Name, string Folder)> { (StorageRole.Cache, "cache", config.CacheRoot) };
+        var folders = new List<(StorageRole Role, string Name, string Folder)>();
+        if (!config.RecordsDirectly) folders.Add((StorageRole.Cache, "cache", config.CacheRoot));
         if (config.PersistentMediaRoot is { } media) folders.Add((StorageRole.Media, "persistent clips", media));
         var summaries = new List<StorageVolumeSummary>();
         foreach (var (role, name, folder) in folders)

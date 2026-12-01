@@ -120,7 +120,16 @@ internal sealed record MedalSyncConfig(
     public string PrimaryCapture => PrimaryIsRclone
         ? Remote.TrimEnd('/') + "/" + string.Join('/', Capture.Segments) : ServerCapture.Display;
 
-    public WindowsPath MountedCapture => Capture.Rebase(DriveRoot, WindowsPath.Parse(MountRemote));
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool RecordsDirectly => Replication?.RecordDirectly == true;
+
+    public WindowsPath MountedCapture => RecordsDirectly
+        ? WindowsPath.Parse(MountRemote) : Capture.Rebase(DriveRoot, WindowsPath.Parse(MountRemote));
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public WindowsPath RecordingCapture => RecordsDirectly ? MountedCapture : Capture;
+
+    public bool ClipDriveExists() => !RecordsDirectly && Directory.Exists(DriveRoot.Display);
 
     /// <summary>
     /// Written in the capture folder so a wrong or empty share is recognized. It

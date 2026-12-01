@@ -12,14 +12,17 @@ internal sealed record RestoreOptions(
     int BackupsToKeep = 10,
     bool AllowEmptyReplacement = false,
     bool KeepBackup = false,
-    string? ExpectedCurrentDigest = null);
+    string? ExpectedCurrentDigest = null,
+    CaptureChange? RecordingFolderChange = null);
+
+internal sealed record CaptureChange(string Expected, string Destination);
 
 internal sealed record RestoreResult(bool Changed, string? BackupPath, string Digest, int Contents, int DeletedContents, int Counts);
 
 /// <summary>
 /// Replaces the library tables of a stopped Medal database with a snapshot.
 /// One transaction: everything is verified before commit, or nothing changes.
-/// <c>key_values</c> (device settings, login, hardware IDs) is never written.
+/// Device settings are preserved except for an explicitly requested capture folder change.
 /// </summary>
 internal static class LibraryRestorer
 {
@@ -54,7 +57,7 @@ internal static class LibraryRestorer
             RequireExpectedDigest(options.ExpectedCurrentDigest, current);
             currentContents = existing.RowCount("contents");
         }
-        if (current == digest)
+        if (current == digest && options.RecordingFolderChange is null)
         {
             return new RestoreResult(false, null, digest, snapshot.RowCount("contents"),
                 snapshot.RowCount("deleted_contents"), snapshot.RowCount("content_counts"));
@@ -72,11 +75,17 @@ internal static class LibraryRestorer
         {
             // The backup runs outside the write transaction. Recheck under the write lock so a concurrent
             // writer cannot slip in between the check and replacement.
-            if (options.ExpectedCurrentDigest is not null)
-                RequireExpectedDigest(options.ExpectedCurrentDigest, LibraryDatabase.ReadSnapshot(connection, write, options.ExpectedAccountId, schema).Digest());
-            string devices = LibraryDatabase.DeviceSettingsDigest(connection, write);
-            Replace(connection, write, snapshot);
-            Verify(connection, write, snapshot, schema, digest, devices);
+            string? expected = options.ExpectedCurrentDigest ?? (current == digest ? current : null);
+            if (expected is not null)
+                RequireExpectedDigest(expected, LibraryDatabase.ReadSnapshot(connection, write, options.ExpectedAccountId, schema).Digest());
+            if (current != digest)
+            {
+                string devices = LibraryDatabase.DeviceSettingsDigest(connection, write);
+                Replace(connection, write, snapshot);
+                Verify(connection, write, snapshot, schema, digest, devices);
+            }
+            if (options.RecordingFolderChange is { } change)
+                CaptureFolderSetting.Change(connection, write, change.Expected, change.Destination);
             write.Commit();
         }
         LibraryDatabase.Execute(connection, null, "PRAGMA wal_checkpoint(TRUNCATE)");

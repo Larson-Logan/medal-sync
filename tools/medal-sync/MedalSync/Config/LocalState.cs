@@ -137,6 +137,12 @@ internal sealed class LocalState(string root)
         return secret;
     }
 
+    internal bool HasMountLogin(string session)
+    {
+        if (!CoordinationStore.IsValidId(session)) throw new ArgumentException("Invalid session ID.", nameof(session));
+        return File.Exists(Path.Combine(SessionsDirectory, session + ".json"));
+    }
+
     /// <summary>
     /// Only after the session's generation is committed and its drive stopped: records that, then moves the login out of
     /// <c>sessions</c>. Safe to repeat, including after a crash between the two steps.

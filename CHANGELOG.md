@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- In server mode, `replication.recordDirectly` lets a PC record into its persistent local folder without a virtual drive. Shared clip paths stay compatible with other PCs. See [direct recording configuration](docs/configuration.md#replication-local-copy-and-cloud-copies).
 - The configuration wizard explains each field in plainer words, says which ones to leave empty or at their defaults, and adds a **Learn more** link under every field. Each link opens that field's section of a new [field-by-field guide](docs/configuration.md#configuration-wizard-field-by-field). In cloud mode, **Get ID** reserves a new library's cloud journal ID without a terminal.
 - The AI agent setup prompt in [getting started](docs/getting-started.md#optional-let-an-ai-agent-set-it-up-for-you) now asks what you want in plain words, chooses the storage mode and folders itself, and completes the setup: folders, cloud sign-in, configuration, a library backup, creating or joining the library and, optionally, starting Medal at sign-in. It asks for your yes before each step that changes the library, your clips or Medal's startup.
 - Start Medal at sign-in again after Windows shut down before the session finished. Sign-in still finishes the interrupted session first, and leaves the library released only when another PC asked for it.

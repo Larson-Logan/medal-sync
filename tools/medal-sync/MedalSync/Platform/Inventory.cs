@@ -48,7 +48,9 @@ internal sealed record InventoryReport(
     IReadOnlyDictionary<string, string> Server,
     string? StateRoot = null,
     MedalCompatibilityReport? Compatibility = null,
-    IReadOnlyList<StorageVolumeSummary>? StorageVolumes = null);
+    IReadOnlyList<StorageVolumeSummary>? StorageVolumes = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? DirectCapture = null);
 
 /// <summary>
 /// The read-only Phase 0 inventory (plan Gate A). Reads the live library inside
@@ -75,11 +77,12 @@ internal static class Inventory
             }
         }
         string proposed = config?.DriveRoot.Display ?? @"M:\";
-        string cacheRoot = config?.CacheRoot ?? @"E:\MedalCache";
+        string? directCapture = config?.RecordsDirectly == true ? config.RecordingCapture.Display : null;
+        string capacityPath = directCapture ?? config?.CacheRoot ?? @"E:\MedalCache";
         CapacityVerdict? capacity = null;
         // The cache's own volume, which may be a disk mounted inside a folder rather than its drive letter.
         VolumeInfo? cacheVolume;
-        try { cacheVolume = StorageVolume.Describe(cacheRoot); }
+        try { cacheVolume = StorageVolume.Describe(capacityPath); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { cacheVolume = null; }
         if (library?.BitrateMbps is double bitrate && cacheVolume is not null)
         {
@@ -91,9 +94,9 @@ internal static class Inventory
         var exclusions = config?.SyncExclusions ?? [];
         return new InventoryReport(now, Environment.MachineName, Environment.UserName, RuntimeInformation.OSDescription,
             install?.Versions.App, install?.Versions.Recorder, install is not null && new MedalProcess(install).IsRunning(),
-            library, libraryError, tree, Drives(), proposed, !Directory.Exists(proposed), capacity, StartupEntries(),
+            library, libraryError, tree, Drives(), proposed, directCapture is not null || !Directory.Exists(proposed), capacity, StartupEntries(),
             folders, SyncthingCheck.Check(folders, exclusions), Dependencies(config), Server(config), state.Root,
-            install is null ? null : MedalCompatibility.Check(install), StorageVolume.Summaries(config));
+            install is null ? null : MedalCompatibility.Check(install), StorageVolume.Summaries(config), directCapture);
     }
 
     private static (LibrarySummary, TreeSummary?) Library(MedalInstall install)

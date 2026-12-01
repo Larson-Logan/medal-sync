@@ -14,6 +14,7 @@ internal static class ConfigCommands
         var config = MedalSyncConfig.Load(path);
         output.WriteLine($"Valid configuration: account {config.AccountId}, library {config.LibraryId}.");
         output.WriteLine($"Capture: {config.Capture.Display}; primary storage: {config.PrimaryCapture}{(config.PrimaryIsRclone ? " (rclone remote)" : "")}; cache: {config.CacheRoot}.");
+        if (config.RecordsDirectly) output.WriteLine($"Direct recording folder: {config.RecordingCapture.Display}.");
         var targets = config.Replication?.Targets ?? [];
         output.WriteLine($"Recording storage: {config.MountRemote}; cloud replicas: {targets.Count} ({targets.Count(t => t.Required)} required, others retry when offline).");
         if (config.Mount.ControlPort == 53682)
