@@ -502,6 +502,8 @@ internal sealed partial class SessionCoordinator
         string digest = local.Digest();
         if (digest == target.Manifest.SnapshotDigest || library.MatchesLocalProjection(target.Snapshot)) return;
         if (local.RowCount("contents") == 0 && local.RowCount("deleted_contents") == 0) return;
+        string? previousDigest = MedalSchema.PreviousSnapshotDigest(local);
+        if (previousDigest == target.Manifest.SnapshotDigest) return;
         bool pruned = false;
         GenerationRetention? retention = null;
         foreach (var (number, manifest) in store.Generations.Chain(target.Manifest.Generation).Skip(1))
@@ -513,14 +515,14 @@ internal sealed partial class SessionCoordinator
                     retention ??= store.Generations.ReadRetention();
                     if (retention?.Find(number) is { Committed: true, SnapshotDigest: { } proof })
                     {
-                        if (proof == digest) return;
+                        if (proof == digest || proof == previousDigest) return;
                         continue;
                     }
                 }
                 pruned = true;
                 continue;
             }
-            if (manifest.SnapshotDigest == digest) return;
+            if (manifest.SnapshotDigest == digest || manifest.SnapshotDigest == previousDigest) return;
         }
         throw new UnsafeOperationException(
             "This PC's Medal library has changes that were never shared, usually because Medal was opened without medal-sync. "

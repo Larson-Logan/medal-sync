@@ -22,6 +22,7 @@ internal sealed class SqliteLocalLibrary(string databasePath, string accountId, 
     {
         if (directCapture is null) return false;
         var (local, capture) = ReadDeviceSnapshot();
+        snapshot = MedalSchema.UpgradeSnapshot(snapshot, local.SchemaVersion, local.SchemaFingerprint);
         // The projection can lose the shared spelling of a path on the round trip. An exact
         // local match still proves the DB contains only the committed library.
         return capture is not null && local.Digest() == Rebase(snapshot, sharedCapture, capture).Digest();

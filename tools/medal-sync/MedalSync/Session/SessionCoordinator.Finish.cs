@@ -391,7 +391,7 @@ internal sealed partial class SessionCoordinator
         {
             IEnumerable<string?> paths = change.Kind == MediaChangeKind.PathCleared
                 ? [change.Before]
-                : AssetInventory.PathColumns.Select(c => TableSnapshot.Text(rows[change.ContentId][contents.ColumnIndex(c)]));
+                : AssetInventory.PathsIn(contents).Select(c => TableSnapshot.Text(rows[change.ContentId][contents.ColumnIndex(c)]));
             if (paths.Any(p => p is not null && (checker ?? assets).ExistsOnServer(p))) lost.Add(change.Before ?? change.ContentId);
         }
         return lost;

@@ -40,6 +40,7 @@ internal static class LibraryRestorer
         RequireNoOtherUsers(connection);
         var schema = MedalSchema.Read(connection);
         MedalSchema.RequireSupported(schema, databasePath);
+        snapshot = MedalSchema.UpgradeSnapshot(snapshot, schema.UserVersion, schema.Fingerprint);
         if (schema.Fingerprint != snapshot.SchemaFingerprint || schema.UserVersion != snapshot.SchemaVersion)
         {
             throw new IncompatibleLibraryException(

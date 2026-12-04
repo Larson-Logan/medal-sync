@@ -143,9 +143,9 @@ supported schema is identified by three values, all of which must match:
 
 | Value | Where it comes from | Supported |
 | --- | --- | --- |
-| `user_version` | SQLite `PRAGMA user_version` | `4` |
+| `user_version` | SQLite `PRAGMA user_version` | `4` or `5` |
 | Counter definitions version | `content_counts.__defsVersion` | `3` |
-| Schema fingerprint | SHA-256 of the normalized table and column definitions | One reviewed fingerprint, from Medal 2643.583.1 |
+| Schema fingerprint | SHA-256 of the normalized schema objects | One per supported version, from Medal 2643.583.1 and 2649.702.1 |
 
 `medal-sync version` and `compatibility --json` report the schema found on this
 PC and whether it is supported. A Medal update that changes any of the three
@@ -153,7 +153,10 @@ values is refused before launch and before publishing: ownership and cache stay
 on the PC until a Medal Sync release adds the new schema. Supporting a new
 schema is a minor release; dropping one is a major release.
 
-Each generation records the schema it was read from. `history diff` refuses to
+Each generation records the schema it was read from. A schema 5 PC can restore
+a schema 4 generation or audit an interrupted session against it. Older rows
+start with an empty `storyboard_path`. Once a schema 5 generation is committed,
+other PCs need schema 5 to restore it. `history diff` refuses to
 compare generations from different schemas. Enrollment allows PCs to run
 different Medal app and recorder versions only when their supported schemas match exactly; see
 [requirements and limits](getting-started.md#requirements-and-limits) and

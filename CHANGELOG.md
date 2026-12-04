@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Support Medal library schema 5, introduced by Medal 2649.702.1. Sessions interrupted by the update can finish against the previous generation. Medal Sync preserves and verifies storyboard files and can restore schema 4 generations on updated PCs.
 - With a persistent local copy, `replication.recordDirectly` lets a PC record into its local folder without a virtual drive, including after migrating the library to cloud storage. Shared clip paths stay compatible with other PCs. See [direct recording configuration](docs/configuration.md#replication-local-copy-and-cloud-copies).
 - The configuration wizard explains each field in plainer words, says which ones to leave empty or at their defaults, and adds a **Learn more** link under every field. Each link opens that field's section of a new [field-by-field guide](docs/configuration.md#configuration-wizard-field-by-field). In cloud mode, **Get ID** reserves a new library's cloud journal ID without a terminal.
 - The AI agent setup prompt in [getting started](docs/getting-started.md#optional-let-an-ai-agent-set-it-up-for-you) now asks what you want in plain words, chooses the storage mode and folders itself, and completes the setup: folders, cloud sign-in, configuration, a library backup, creating or joining the library and, optionally, starting Medal at sign-in. It asks for your yes before each step that changes the library, your clips or Medal's startup.

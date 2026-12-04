@@ -43,7 +43,7 @@ internal static class LibraryCommands
         string source = args.Required("--in");
         args.RequireAllUsed();
         var snapshot = LibrarySnapshot.FromCanonicalJson(File.ReadAllBytes(source));
-        bool supported = MedalSchema.SupportedFingerprints.Contains(snapshot.SchemaFingerprint);
+        bool supported = MedalSchema.IsSupported(snapshot.SchemaVersion, snapshot.SchemaFingerprint);
         output.WriteLine($"{source}: account {snapshot.AccountId}, schema {snapshot.SchemaVersion} ({(supported ? "supported" : "UNSUPPORTED")}), {Counts(snapshot)}, digest {snapshot.Digest()}.");
         return supported ? 0 : 1;
     }
@@ -59,6 +59,7 @@ internal static class LibraryCommands
         args.RequireAllUsed();
         var live = LibraryDatabase.ReadSnapshot(path, account);
         var snapshot = source is null ? live : LibrarySnapshot.FromCanonicalJson(File.ReadAllBytes(source));
+        snapshot = MedalSchema.UpgradeSnapshot(snapshot, live.SchemaVersion, live.SchemaFingerprint);
         string work = Path.Combine(Path.GetTempPath(), "medal-sync-dry-run-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
