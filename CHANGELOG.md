@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Finish no longer stops with "Medal reopened during replication" while Medal is closed. Medal Sync's own programs (`medal-sync`, `medal-sync-launch` and setup) start with "Medal", and one that exited during the check, such as a status or update check, was taken for Medal. The session stayed on the PC until another finish attempt.
+
 ## 1.7.0 — 2026-12-04
 
 - Support Medal library schema 5, introduced by Medal 2649.702.1. Sessions interrupted by the update can finish against the previous generation. Medal Sync preserves and verifies storyboard files and can restore schema 4 generations on updated PCs.

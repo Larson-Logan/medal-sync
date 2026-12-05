@@ -1,5 +1,9 @@
 # Knowledge base history
 
+## 2026-12-05
+
+* **Update** (2026-12-05T19:30:00Z): [Session lifecycle](architecture/session-lifecycle.md) gains a section on how `MedalProcess.IsRunning` recognizes Medal, including the new rule that Medal Sync's own `medal-sync*` processes are never Medal. One of them exiting during the check had stopped finish with "Medal reopened during replication".
+
 ## 2026-11-21
 
 * **Update** (2026-11-21T23:15:53Z): Documented cloud journal providers, maintenance and migration in [library ownership](architecture/library-ownership.md), [session lifecycle](architecture/session-lifecycle.md) and [storage and replication](systems/storage-and-replication.md).
