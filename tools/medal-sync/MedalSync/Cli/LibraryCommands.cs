@@ -43,7 +43,7 @@ internal static class LibraryCommands
         string source = args.Required("--in");
         args.RequireAllUsed();
         var snapshot = LibrarySnapshot.FromCanonicalJson(File.ReadAllBytes(source));
-        bool supported = MedalSchema.SupportedFingerprints.Contains(snapshot.SchemaFingerprint);
+        bool supported = MedalSchema.IsSupported(snapshot.SchemaVersion, snapshot.SchemaFingerprint);
         output.WriteLine($"{source}: account {snapshot.AccountId}, schema {snapshot.SchemaVersion} ({(supported ? "supported" : "UNSUPPORTED")}), {Counts(snapshot)}, digest {snapshot.Digest()}.");
         return supported ? 0 : 1;
     }
@@ -59,6 +59,7 @@ internal static class LibraryCommands
         args.RequireAllUsed();
         var live = LibraryDatabase.ReadSnapshot(path, account);
         var snapshot = source is null ? live : LibrarySnapshot.FromCanonicalJson(File.ReadAllBytes(source));
+        snapshot = MedalSchema.UpgradeSnapshot(snapshot, live.SchemaVersion, live.SchemaFingerprint);
         string work = Path.Combine(Path.GetTempPath(), "medal-sync-dry-run-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
@@ -180,7 +181,7 @@ internal static class LibraryCommands
         var state = Config.LocalState.ForCurrentUser();
         var config = Config.MedalSyncConfig.Load(configPath ?? state.ConfigPath);
         if (config.PrimaryIsRclone && config.StorageMode != Config.StorageMode.Cloud) throw new UnsafeOperationException("Relocation requires an SMB primary or an uninitialized cloud library with a persistent copy.");
-        if (config.StorageMode == Config.StorageMode.Cloud && GoogleDriveJournal.For(config).Exists())
+        if (config.StorageMode == Config.StorageMode.Cloud && CloudJournalProvider.For(config).Exists())
             throw new UnsafeOperationException("Cloud relocation is only for the first PC before initialization. The Drive journal already exists; preserve local work and join the existing library.");
         var destination = config.StorageMode == Config.StorageMode.Cloud ? config.MountedCapture : config.ServerCapture;
         using var instance = apply ? SessionCommands.SingleInstance() : null;

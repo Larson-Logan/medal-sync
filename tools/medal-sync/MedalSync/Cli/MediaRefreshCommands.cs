@@ -30,7 +30,7 @@ internal static class MediaRefreshCommands
         {
             if (Hashing.Sha256File(state.ConfigPath) != configFileDigest || state.ExistingDevice().DeviceId != device.DeviceId)
                 throw new UnsafeOperationException("Configuration or device identity changed during review/refresh. Ownership and recovery evidence are retained; restore the reviewed settings before retrying.");
-            if (new MedalProcess(install).IsRunning() || Directory.Exists(config.DriveRoot.Display))
+            if (new MedalProcess(install).IsRunning() || config.ClipDriveExists())
                 throw new UnsafeOperationException("Quit Medal normally and finish its mounted session before refreshing persistent media.");
         }, new MedalCompatibilityGuard(install).RequireLaunch);
         if (!apply)

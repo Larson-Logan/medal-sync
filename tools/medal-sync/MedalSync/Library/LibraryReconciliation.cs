@@ -27,7 +27,7 @@ internal static class LibraryReconciliation
     public static ReconciliationResult Plan(LibrarySnapshot shared, LibrarySnapshot incoming, WindowsPath source, WindowsPath destination)
     {
         if (shared.AccountId != incoming.AccountId || shared.SchemaFingerprint != incoming.SchemaFingerprint
-            || shared.SchemaVersion != incoming.SchemaVersion || !MedalSchema.SupportedFingerprints.Contains(shared.SchemaFingerprint))
+            || shared.SchemaVersion != incoming.SchemaVersion || !MedalSchema.IsSupported(shared.SchemaVersion, shared.SchemaFingerprint))
             throw new IncompatibleLibraryException("Both enrollment libraries must have the same supported account and schema.");
         if (source.IsWithin(destination) || destination.IsWithin(source))
             throw new UnsafeOperationException("Enrollment source and destination must not overlap.");
@@ -82,7 +82,7 @@ internal static class LibraryReconciliation
                 if (map.TryGetValue(parentId, out string? mapped)) row[parent] = new TextCell(mapped);
                 else if (!rows.ContainsKey(parentId)) conflicts.Add($"{localId}: parent {parentId} is not in either library.");
             }
-            foreach (string column in AssetInventory.PathColumns)
+            foreach (string column in AssetInventory.PathsIn(table))
             {
                 int index = table.ColumnIndex(column);
                 if (TableSnapshot.Text(row[index]) is { Length: > 0 } path)
@@ -102,7 +102,7 @@ internal static class LibraryReconciliation
             matched++;
             bool localMedia = HasMedia(row, table), sharedMedia = HasMedia(existing, table);
             var merged = (localMedia && !sharedMedia ? row : existing).ToArray();
-            foreach (string column in new[] { "category_id", "parent_id", "remote_content_id" }.Concat(AssetInventory.PathColumns))
+            foreach (string column in new[] { "category_id", "parent_id", "remote_content_id" }.Concat(AssetInventory.PathsIn(table)))
             {
                 int index = table.ColumnIndex(column);
                 string? a = TableSnapshot.Text(existing[index]), b = TableSnapshot.Text(row[index]);

@@ -97,17 +97,20 @@ PC to update before the next switch.
 | Generation `assets.json` | Media present on primary storage, and media the library references but that is missing. |
 | Handoff requests | A PC asking the owner to finish its session. |
 
-Google Drive cloud mode uses the same generation formats under
-`.medal-sync/LIBRARY_ID/generations/`. Its format `1` journal is the
-`description` metadata of one Drive file addressed by the configured
-`cloudJournalId`. It contains `identity`, `journal`, `requests`, `storageFolderId`,
-`captureFolder` and `headManifestHash` (SHA-256), read together with the Drive
-v2 file ETag. The hash binds the committed head to its verified manifest, so a
-private unpublished generation with the same number cannot be mistaken for
-another PC's committed snapshot. Conditional
-updates preserve requests while advancing ownership. Local history caches are
-not journals. Older clients reject `storageMode: "CLOUD"`; update every PC
-before enabling it. Existing SMB/local formats and configurations are unchanged.
+Cloud mode uses the same generation files under `.medal-sync/LIBRARY_ID/generations/`.
+Its format `1` journal is addressed by `cloudJournalId`. Google Drive stores
+it in the file's `description` metadata. OneDrive and Dropbox store it in
+the file's contents. The provider's ETag or revision controls conditional
+writes. The journal contains `identity`, `journal`, `requests`, `storageFolderId`,
+`captureFolder` and `headManifestHash`. SHA-256 binds the committed head to its
+verified manifest. An optional `retentionHash` binds the pruned ancestry
+record, and `migrationDigest` identifies the review that moved the library.
+
+Update every PC before using the new providers, cloud maintenance or
+migration. Older versions refuse the new ownership states and cloud journal
+fields. `MAINTENANCE` retains the committed generation and carries the
+operator, command and expiry. `MIGRATING` holds a library during transfer,
+and `MIGRATED` permanently retires the source journal.
 
 ### This PC only
 
@@ -140,9 +143,9 @@ supported schema is identified by three values, all of which must match:
 
 | Value | Where it comes from | Supported |
 | --- | --- | --- |
-| `user_version` | SQLite `PRAGMA user_version` | `4` |
+| `user_version` | SQLite `PRAGMA user_version` | `4` or `5` |
 | Counter definitions version | `content_counts.__defsVersion` | `3` |
-| Schema fingerprint | SHA-256 of the normalized table and column definitions | One reviewed fingerprint, from Medal 2643.583.1 |
+| Schema fingerprint | SHA-256 of the normalized schema objects | One per supported version, from Medal 2643.583.1 and 2649.702.1 |
 
 `medal-sync version` and `compatibility --json` report the schema found on this
 PC and whether it is supported. A Medal update that changes any of the three
@@ -150,7 +153,10 @@ values is refused before launch and before publishing: ownership and cache stay
 on the PC until a Medal Sync release adds the new schema. Supporting a new
 schema is a minor release; dropping one is a major release.
 
-Each generation records the schema it was read from. `history diff` refuses to
+Each generation records the schema it was read from. A schema 5 PC can restore
+a schema 4 generation or audit an interrupted session against it. Older rows
+start with an empty `storyboard_path`. Once a schema 5 generation is committed,
+other PCs need schema 5 to restore it. `history diff` refuses to
 compare generations from different schemas. Enrollment allows PCs to run
 different Medal app and recorder versions only when their supported schemas match exactly; see
 [requirements and limits](getting-started.md#requirements-and-limits) and

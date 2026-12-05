@@ -5,7 +5,7 @@ namespace MedalSync.Library;
 
 internal enum AssetRole
 {
-    /// <summary>A path column Medal opens directly (video, image, thumbnail, film reel).</summary>
+    /// <summary>A path column Medal opens directly (video, image, thumbnail, film reel, storyboard).</summary>
     Required,
 
     /// <summary>A known metadata path (keyboard overlay). Missing is a warning, not a blocker.</summary>
@@ -56,7 +56,11 @@ internal sealed record AssetReport(IReadOnlyList<AssetStatus> Items)
 /// <summary>Every file a library snapshot points at, and whether it is safely present.</summary>
 internal static class AssetInventory
 {
-    public static readonly IReadOnlyList<string> PathColumns = ["video_path", "image_path", "thumbnail_path", "film_reel_path"];
+    private static readonly IReadOnlyList<string> Version4PathColumns = ["video_path", "image_path", "thumbnail_path", "film_reel_path"];
+    public static readonly IReadOnlyList<string> PathColumns = [.. Version4PathColumns, MedalSchema.StoryboardPath];
+
+    public static IReadOnlyList<string> PathsIn(TableSnapshot contents) =>
+        contents.Columns.Contains(MedalSchema.StoryboardPath) ? PathColumns : Version4PathColumns;
 
     /// <summary>Metadata keys that name local files Medal reuses.</summary>
     public static readonly IReadOnlySet<string> OptionalMetadataPaths = new HashSet<string>(StringComparer.Ordinal) { "$.keyboardOverlayFilePath" };
@@ -72,7 +76,7 @@ internal static class AssetInventory
         var contents = snapshot.Table("contents");
         int id = contents.ColumnIndex("local_content_id");
         int metadata = contents.ColumnIndex("metadata");
-        var columns = PathColumns.Select(c => (Name: c, Index: contents.ColumnIndex(c))).ToArray();
+        var columns = PathsIn(contents).Select(c => (Name: c, Index: contents.ColumnIndex(c))).ToArray();
         var references = new List<AssetReference>();
         foreach (var row in contents.Rows)
         {

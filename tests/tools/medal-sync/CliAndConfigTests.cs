@@ -94,8 +94,10 @@ public sealed class CliAndConfigTests : IDisposable
         AssertCommandsStartLines(sections[1], stateChangingCommands);
     }
 
-    [Fact]
-    public void Snapshot_ExportVerifyAndDryRunAgainstAFixture()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Snapshot_ExportVerifyAndDryRunAgainstAFixture(bool upgradeBeforeRestore)
     {
         string db = Library();
         string file = _fixture.PathFor("snapshot.json");
@@ -109,6 +111,7 @@ public sealed class CliAndConfigTests : IDisposable
         Assert.Equal(0, verify.Code);
         Assert.Contains("supported", verify.Output, StringComparison.Ordinal);
 
+        if (upgradeBeforeRestore) MedalFixture.UpgradeToSchema5(db);
         string before = MedalFixture.Settings(db);
         var dry = Run("dry-run-restore", "--in", file, "--db", db);
         Assert.True(dry.Code == 0, dry.Output + dry.Error);

@@ -54,8 +54,12 @@ internal sealed class RcloneAssetChecker(MedalSyncConfig config, LocalState stat
         _listing = null;
     }
 
-    public AssetReport ThroughMount(LibrarySnapshot snapshot) =>
-        AssetInventory.Check(AssetInventory.Collect(snapshot), [config.Capture], new FileSystemProbe());
+    public AssetReport ThroughMount(LibrarySnapshot snapshot)
+    {
+        IFileProbe probe = new FileSystemProbe();
+        if (config.RecordsDirectly) probe = new RebasingFileProbe(config.Capture, config.RecordingCapture, probe);
+        return AssetInventory.Check(AssetInventory.Collect(snapshot), [config.Capture], probe);
+    }
 
     public AssetReport OnServer(LibrarySnapshot snapshot)
     {

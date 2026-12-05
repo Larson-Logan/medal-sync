@@ -57,6 +57,12 @@ internal sealed class MedalFixture : IDisposable
     public static void SetSetting(SqliteConnection connection, string key, string json) =>
         Execute(connection, "INSERT OR REPLACE INTO key_values (key, value) VALUES ($k, jsonb($v))", ("$k", key), ("$v", json));
 
+    public static void UpgradeToSchema5(string database)
+    {
+        using var connection = Open(database);
+        Execute(connection, "ALTER TABLE contents ADD COLUMN storyboard_path TEXT; PRAGMA user_version = 5;");
+    }
+
     public static void AddContent(string database, string id, string? video = null, string? thumbnail = null,
         string metadata = "{\"title\":\"Synthetic clip\",\"tags\":[],\"isFavorited\":false}", string? remoteId = null, long createdAt = 1_700_000_000_000)
     {

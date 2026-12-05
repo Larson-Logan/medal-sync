@@ -154,6 +154,40 @@ git fetch origin main dev --tags
 python scripts/check-promotion.py --main origin/main --dev origin/dev
 ```
 
+### Check setup on a clean Windows (optional)
+
+CI tests setup on a hosted runner, and
+`scripts/test-windows-installer-isolated.ps1` tests it under a separate
+identity on your own PC. Neither starts from a clean Windows with the real
+product code. Before promoting, you can test the setup EXE of the `dev` beta,
+or a local build, in Windows Sandbox. Pass the latest stable release's setup
+EXE as `-PreviousSetup` to also test the upgrade:
+
+```powershell
+gh release download v1.6.0.01-beta.2 -p '*setup-win-x64.exe' -D .validation/candidate
+gh release download v1.6.0.00 -p '*setup-win-x64.exe' -D .validation/previous
+pwsh -File scripts/test-installer-in-sandbox.ps1 `
+  -Setup .validation/candidate/medal-sync-1.6.0.01-beta.2-setup-win-x64.exe `
+  -PreviousSetup .validation/previous/medal-sync-1.6.0.00-setup-win-x64.exe
+```
+
+The script starts a sandbox with networking off and the setup EXEs in a
+read-only folder. Inside, it installs silently for the current user and
+uninstalls, then installs for all users and uninstalls, then upgrades from the
+previous setup in both scopes. Each step checks the Installed apps entry
+(display name, version, publisher, product code and whether it is per-user or
+all-users), the program files, the Start menu shortcuts and WinFsp: all-users
+setup installs WinFsp and uninstall keeps it, and per-user setup leaves it
+alone. The script prints pass or fail for each step and exits 1 if any failed.
+`result.json`, a transcript and every setup log stay in
+`.validation/sandbox-installer-TIMESTAMP/results`.
+
+The run takes several minutes. Windows runs one sandbox at a time, so the
+script closes one that is already open. Pass `-KeepSandbox` to leave the
+sandbox open for inspection. The script needs the Windows Sandbox optional
+feature (Windows Pro, Enterprise or Education). Without it, and in CI, it
+prints `SKIP` and exits 0.
+
 ## GitHub pipeline
 
 Pull requests run [validation](../.github/workflows/validate.yml), and a newer
@@ -307,11 +341,13 @@ and [security](../SECURITY.md) with it.
 
 ### winget
 
-Stable releases can be submitted to the Windows Package Manager by the
+Stable releases are submitted to the Windows Package Manager by the
 [winget workflow](../.github/workflows/winget.yml), which runs
 [Komac](https://github.com/russellbanks/Komac) to open a pull request in
 `microsoft/winget-pkgs` when a stable release is published. Betas are never
-submitted. It stays off until the first version is in winget-pkgs:
+submitted. Komac can only update a package that winget-pkgs already has, so
+the workflow skips each release with a warning until the first version is
+merged there by hand:
 
 1. After a stable release, write its manifests:
 
@@ -321,8 +357,11 @@ submitted. It stays off until the first version is in winget-pkgs:
    ```
 
 2. On Windows, run `winget validate` on the version folder, then test it on a
-   clean Windows VM with `winget install --manifest` for both `--scope machine`
-   and `--scope user`.
+   clean Windows VM with `winget install --manifest`, once with no `--scope`
+   (per-user setup, with WinFsp installed first as a dependency) and once with
+   `--scope machine`. Windows Sandbox and `Tools/SandboxTest.ps1` from
+   winget-pkgs work for this. Do not test `--scope user`: winget then needs a
+   per-user WinFsp installer, which WinFsp does not publish.
 3. Copy the `manifests` folder into a fork of `microsoft/winget-pkgs` and open
    a pull request. Answer the review until it is merged.
 4. Create a classic GitHub token with only the `public_repo` scope on the
@@ -330,9 +369,10 @@ submitted. It stays off until the first version is in winget-pkgs:
    secret. Komac cannot open winget-pkgs pull requests with a fine-grained
    token.
 5. Set the repository variable `WINGET_PACKAGE_IDENTIFIER` to
-   `LarsonLogan.MedalSync`. From then on, every published stable release opens
-   its own winget-pkgs pull request. Choose **Run workflow** with a version to
-   resubmit one.
+   `LarsonLogan.MedalSync`. Steps 4 and 5 can be done before step 3 is merged.
+   From then on, every published stable release opens its own winget-pkgs pull
+   request once the package is in winget-pkgs. Choose **Run workflow** with a
+   version to submit a release that was skipped or to resubmit one.
 6. Add the `winget install` command to the website, and remove "once it is
    available" from the README, [getting started](getting-started.md) and
    [install with winget](updates.md#install-with-winget).

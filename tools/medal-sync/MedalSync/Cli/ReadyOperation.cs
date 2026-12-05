@@ -51,7 +51,7 @@ internal sealed class ReadyOperation : IDisposable
         SetupMaintenance.RequireNotRunning();
         _interlock?.RequireContinuing();
         if (_shutdown.Ending) throw new OperationCanceledException($"{_name} stopped for Windows shutdown; {_remains}.");
-        if (SessionCommands.AnotherInstanceRunning() || Directory.Exists(_config.DriveRoot.Display))
+        if (SessionCommands.AnotherInstanceRunning() || _config.ClipDriveExists())
             throw new OperationCanceledException($"{_name} stopped for a local library operation; {_remains}.");
         if (Hashing.Sha256File(_state.ConfigPath) != _fingerprint) throw new OperationCanceledException(_changedConfig);
         // No library database or new identity is needed; only observe whether Medal is running.

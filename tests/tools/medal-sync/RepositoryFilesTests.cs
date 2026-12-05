@@ -91,6 +91,5 @@ public sealed class RepositoryFilesTests
         string sql = File.ReadAllText(Path.Combine(Repository(), "tests", "tools", "medal-sync", "Fixtures", "medal-schema-v4.sql"));
         Assert.DoesNotContain("INSERT INTO contents", sql, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("INSERT INTO key_values", sql, StringComparison.OrdinalIgnoreCase);
-        Assert.Single(MedalSchema.SupportedFingerprints);
     }
 }

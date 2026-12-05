@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 1.7.0 — 2026-12-04
+
+- Support Medal library schema 5, introduced by Medal 2649.702.1. Sessions interrupted by the update can finish against the previous generation. Medal Sync preserves and verifies storyboard files and can restore schema 4 generations on updated PCs.
+- With a persistent local copy, `replication.recordDirectly` lets a PC record into its local folder without a virtual drive, including after migrating the library to cloud storage. Shared clip paths stay compatible with other PCs. See [direct recording configuration](docs/configuration.md#replication-local-copy-and-cloud-copies).
+- The configuration wizard explains each field in plainer words, says which ones to leave empty or at their defaults, and adds a **Learn more** link under every field. Each link opens that field's section of a new [field-by-field guide](docs/configuration.md#configuration-wizard-field-by-field). In cloud mode, **Get ID** reserves a new library's cloud journal ID without a terminal.
+- The AI agent setup prompt in [getting started](docs/getting-started.md#optional-let-an-ai-agent-set-it-up-for-you) now asks what you want in plain words, chooses the storage mode and folders itself, and completes the setup: folders, cloud sign-in, configuration, a library backup, creating or joining the library and, optionally, starting Medal at sign-in. It asks for your yes before each step that changes the library, your clips or Medal's startup.
+- Start Medal at sign-in again after Windows shut down before the session finished. Sign-in still finishes the interrupted session first, and leaves the library released only when another PC asked for it.
+- Finish at Windows shutdown no longer tries to restart the clip drive, which always failed with `rclone exited with code -1073741502` (0xC0000142). A stopped drive whose cache holds only read copies (such as the library marker) now verifies and releases the library. If clips are still unsent, finish returns Pending at once, with no Windows error popup, and the next sign-in uploads them.
+- Run retention, primary and replica cleanup, and persistent-media refresh in cloud mode. A maintenance lease holds the library until the reviewed work completes (#249).
+- Migrate a server-mode or cloud library to Google Drive with its retained generations, media and device identities. The migration can resume after an interruption (#250).
+- Share a library without an SMB server using OneDrive or Dropbox. Each provider must prove it rejects stale ownership writes (#252).
+- Installed apps lists Medal Sync without the version in its name, as the winget manifest declares it. The version stays in its own column.
+- A persistent local copy, cloud mode and cloud copies no longer refuse a library whose clips use Medal's newer keyboard overlay files (`Temp\InputActions\*.kbm.jsonl.zst.enc`), which stopped launch with "A library reference points to private state instead of media". These overlays are now copied and verified like the older `.json` ones. An optional overlay that cannot be copied safely, such as a stale path in an earlier capture folder, is left out instead of refusing the library, as the asset check already treats it. Clips, thumbnails and film reels keep the strict check.
+
 ## 1.6.0 — 2026-11-21
 
 - Publish verified library changes while Medal stays open. If Windows shuts down before releasing ownership, a second PC can use the last synced library after confirming the first PC is powered off.

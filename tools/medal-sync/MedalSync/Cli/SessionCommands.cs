@@ -139,7 +139,12 @@ internal static class SessionCommands
             output.WriteLine(report.ToJson());
             return 0;
         }
-        output.WriteLine(StatusText.For(journal, device ?? DesktopStatus.NoDevice, Directory.Exists(config.DriveRoot.Display)));
+        if (config.RecordsDirectly && journal.State == OwnershipState.Active && journal.Owner?.DeviceId == device?.DeviceId)
+        {
+            var desktop = DesktopStatus.Read(state, config.LibraryId, journal, device, (supervisorRunning ?? AnotherInstanceRunning)(), now, cloudChecks);
+            output.WriteLine($"{desktop.Title}: {desktop.NextAction}");
+        }
+        else output.WriteLine(StatusText.For(journal, device ?? DesktopStatus.NoDevice, config.ClipDriveExists()));
         if (nameAdvice is not null) output.WriteLine(nameAdvice);
         foreach (var request in store.PendingRequests(now)) output.WriteLine($"Waiting to switch: {request.Device.DisplayName} since {request.RequestedAt:yyyy-MM-dd HH:mm} UTC.");
         foreach (var request in store.StaleRequests(now))
@@ -187,6 +192,11 @@ internal static class SessionCommands
     {
         const string placeholder = "<session>";
         var config = MedalSyncConfig.Load(state.ConfigPath);
+        if (config.RecordsDirectly)
+        {
+            output.WriteLine($"Medal records directly to {config.RecordingCapture.Display}.");
+            return 0;
+        }
         string sample = new('0', 32);
         var settings = config.MountSettings(sample, Path.Combine(state.LogDirectory, $"rclone-{sample}.log"));
         var shown = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -290,7 +300,7 @@ internal static class SessionCommands
         string credentials = args.Required("--rclone-config");
         string rclone = args.Value("--rclone-path") ?? ConfigCommands.DefaultRclonePath();
         args.RequireAllUsed();
-        output.WriteLine(GoogleDriveJournal.GenerateId(Environment.ExpandEnvironmentVariables(rclone), remote, credentials));
+        output.WriteLine(CloudJournalProvider.Reserve(Environment.ExpandEnvironmentVariables(rclone), remote, credentials));
         return 0;
     }
 
@@ -298,9 +308,9 @@ internal static class SessionCommands
     {
         var report = new ShareAssetChecker(config.Capture, config.MountedCapture, config.LibraryId, new FileSystemProbe()).OnServer(snapshot);
         if (report.Blocking.Any()) throw new UnsafeOperationException("Cloud initialization requires all referenced media in the persistent local copy. Preview 'relocate --from ORIGINAL_FOLDER' first.");
-        output.WriteLine($"Google Drive library {config.LibraryId}; journal {config.CloudJournalId}; {report.Items.Count} media references.");
-        if (!apply) { output.WriteLine("Preview only. --apply uploads and verifies local media and generation 0, then creates the Drive ownership journal. No SMB server is required."); return 0; }
-        if (GoogleDriveJournal.For(config).Exists()) throw new UnsafeOperationException("The Drive journal already exists. Join or recover that library; it was not reinitialized.");
+        output.WriteLine($"Cloud library {config.LibraryId}; journal {config.CloudJournalId}; {report.Items.Count} media references.");
+        if (!apply) { output.WriteLine("Preview only. --apply uploads and verifies local media and generation 0, then creates the cloud ownership journal."); return 0; }
+        if (CloudJournalProvider.For(config).Exists()) throw new UnsafeOperationException("The cloud journal already exists. Join or recover that library; it was not reinitialized.");
         var device = state.Device();
         var checker = new RcloneAssetChecker(config, state);
         checker.Initialize(allowExistingMedia: true);
@@ -310,7 +320,7 @@ internal static class SessionCommands
             if (new MedalProcess(install).IsRunning()) throw new UnsafeOperationException("Quit Medal before initializing cloud storage.");
         }, primary: checker).Publish(snapshot);
         CoordinationStore.Create(config, snapshot, AssetManifest.From(report), device, SessionCoordinator.NewId(), install.Versions, DateTimeOffset.UtcNow);
-        output.WriteLine("Google Drive library created. Reuse this library ID and cloud journal ID on the other PC; keep its own device identity.");
+        output.WriteLine("Cloud library created. Reuse this library ID and cloud journal ID on the other PC; keep its own device identity.");
         LibrarySetupPending.Read(state, config)?.Complete(state, config);
         return 0;
     }
@@ -544,6 +554,11 @@ internal static class SessionCommands
         {
             return ReportJournalFailure(context, output, status, "finish", ex);
         }
+        if (journal.State == OwnershipState.Migrated) throw new UnsafeOperationException(Ownership.MigratedMessage);
+        if (journal.State == OwnershipState.Maintenance)
+            throw new UnsafeOperationException($"The library is held for '{journal.Reason}' on {journal.Owner?.DisplayName}. Retry that command on its owner PC.");
+        if (journal.State == OwnershipState.Migrating)
+            throw new UnsafeOperationException("A migration holds the library. Apply the same migration review to continue.");
         if (journal.Owner?.DeviceId != context.Device.DeviceId)
         {
             output.WriteLine("This PC has no unfinished session.");
@@ -576,7 +591,7 @@ internal static class SessionCommands
         {
             if (Hashing.Sha256File(state.ConfigPath) != fingerprint || state.ExistingDevice().DeviceId != device.DeviceId)
                 throw new UnsafeOperationException("Configuration or device identity changed; review recovery again.");
-            if (new MedalProcess(install).IsRunning() || Directory.Exists(config.DriveRoot.Display))
+            if (new MedalProcess(install).IsRunning() || config.ClipDriveExists())
                 throw new UnsafeOperationException("Quit Medal normally and stop its clip drive through session recovery before recovering an orphan login.");
         });
         output.WriteLine(recovery.Run(session, apply));
@@ -606,14 +621,17 @@ internal static class SessionCommands
         var journal = store.ReadJournal();
         output.WriteLine(StatusText.For(journal, device));
         _ = Ownership.Abandon(journal, device, session, reason, DateTimeOffset.UtcNow);
-        output.WriteLine($"Abandoning returns the library to generation {journal.CommittedGeneration}. Clips and edits made in session {journal.SessionId} "
-            + $"that were not published stay only on {journal.Owner?.DisplayName ?? "that PC"} and its cache, and must be reconciled by hand.");
+        output.WriteLine(journal.State == OwnershipState.Maintenance
+            ? $"This clears '{journal.Reason}' on {journal.Owner?.DisplayName} at generation {journal.CommittedGeneration}. Confirm that the owning PC has stopped the command and cannot resume it before applying."
+            : $"Abandoning returns the library to generation {journal.CommittedGeneration}. Clips and edits made in session {journal.SessionId} "
+                + $"that were not published stay only on {journal.Owner?.DisplayName ?? "that PC"} and its cache, and must be reconciled by hand.");
         if (!apply)
         {
             output.WriteLine("Preview only; add --apply to abandon.");
             return 0;
         }
-        var next = store.Update(r => Ownership.Abandon(r, device, session, reason, DateTimeOffset.UtcNow), TimeSpan.FromSeconds(10));
+        var next = store.Update(r => r == journal ? Ownership.Abandon(r, device, session, reason, DateTimeOffset.UtcNow)
+            : throw new OwnershipConflictException("Ownership changed during review. Run abandon again to review the current state."), TimeSpan.FromSeconds(10));
         log($"abandon: {next.Reason}");
         output.WriteLine($"Done: {next.Reason}");
         return 0;
@@ -676,12 +694,12 @@ internal static class SessionCommands
     private static SpacePressureMonitor SpaceMonitor(MedalSyncConfig config, double bitrate)
     {
         var (warning, critical) = SpacePressureMonitor.Thresholds(config.Mount.MinFreeGiB, config.Mount.SpaceWarningGiB);
-        List<WatchedFolder> folders = [new("SSD cache", config.CacheRoot)];
+        List<WatchedFolder> folders = config.RecordsDirectly ? [] : [new("SSD cache", config.CacheRoot)];
         if (config.PersistentMediaRoot is { } persistent) folders.Add(new("persistent clip folder", persistent));
         return new SpacePressureMonitor(folders, warning, critical, StorageVolume.Describe, bitrate);
     }
 
-    private static (SessionCoordinator, RcloneClipMount) Coordinator(Context context, CoordinationStore store, bool acceptChanges,
+    private static (SessionCoordinator, IClipMount) Coordinator(Context context, CoordinationStore store, bool acceptChanges,
         bool replaceLocal = false, Func<LibraryChangeReview, bool>? reviewLibraryChanges = null, SessionShutdown? shutdown = null,
         string? launchLink = null, Action<SessionProgress>? progress = null, Func<LaunchPreflight>? preflight = null, bool askOwnerToSwitch = true)
     {
@@ -692,19 +710,23 @@ internal static class SessionCommands
             bitrate = double.TryParse(LibraryDatabase.ReadSetting(connection, null, "Bitrate"), System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out double b) && b > 0 ? b : throw new UnsafeOperationException("Medal's recording bitrate is not set.");
         }
-        var mount = new RcloneClipMount(context.Config, context.State, bitrate, clock);
+        var config = context.Config;
+        IClipMount mount = config.RecordsDirectly
+            ? new DirectClipStorage(config, context.State, bitrate)
+            : new RcloneClipMount(config, context.State, bitrate, clock);
         var library = new SqliteLocalLibrary(context.Install.DatabasePath, context.Install.AccountId, context.State.BackupDirectory, clock,
-            context.Config.StorageMode == StorageMode.Cloud ? context.Config.CaptureFolder : null);
+            config.StorageMode == StorageMode.Cloud && !config.RecordsDirectly ? config.CaptureFolder : null,
+            config.RecordsDirectly ? config.Capture : null, config.RecordsDirectly ? config.RecordingCapture : null);
         var checker = PrimaryStorage.Checker(context.Config, context.State, () => shutdown?.RequireTime());
         var idle = new WindowsIdle();
         var idleMedia = new IdleMediaSync(context.Config, context.State, clock);
-        var options = new SessionOptions(context.Device, context.Config.Capture, context.Install.Versions,
+        var options = new SessionOptions(context.Device, config.RecordingCapture, context.Install.Versions,
             TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(5), acceptChanges, replaceLocal)
         {
             EnrollmentFolder = EnrollmentOwnership.PendingFolder(context.State.Root),
             AskOwnerToSwitch = askOwnerToSwitch,
         };
-        return (new SessionCoordinator(store, library, mount, new MedalProcess(context.Install, launchLink, capture: context.Config.Capture), checker, clock, options,
+        return (new SessionCoordinator(store, library, mount, new MedalProcess(context.Install, launchLink, capture: config.RecordingCapture), checker, clock, options,
             () => NativeBackupCompatibility.Prepare(context.Config, context.Install, context.State),
             reviewLibraryChanges is null ? null : review =>
             {

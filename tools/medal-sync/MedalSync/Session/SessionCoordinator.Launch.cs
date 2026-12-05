@@ -87,6 +87,7 @@ internal sealed partial class SessionCoordinator
         OwnershipState? state = null;
         DateTimeOffset? seenAt = null;
         DateTimeOffset? quietSince = null;
+        string? maintenanceCommand = null;
         HandoffWaitUpdate? last = null;
         _waitDeadline = deadline;
         while (!WaitStopped())
@@ -102,13 +103,14 @@ internal sealed partial class SessionCoordinator
                 // A change such as in use to uploading usually comes shortly before release, so look again soon.
                 if (seenAt is not null && (journal.State != state || journal.Owner?.DeviceId != owner?.DeviceId)) interval = wait.FirstPoll;
                 (owner, state, seenAt, quietSince) = (journal.Owner, journal.State, clock.Now, Ownership.QuietSince(journal, clock.Now));
+                maintenanceCommand = journal.State == OwnershipState.Maintenance ? journal.Reason : null;
             }
             else if (fresh)
             {
                 // Another waiting PC acquired first; the next check reads who owns it now.
                 (owner, state, seenAt, quietSince, interval) = (null, null, clock.Now, null, wait.FirstPoll);
             }
-            var update = new HandoffWaitUpdate(owner, state, seenAt, fresh, deadline - clock.Now, quietSince);
+            var update = new HandoffWaitUpdate(owner, state, seenAt, fresh, deadline - clock.Now, quietSince, maintenanceCommand);
             last = update;
             if (clock.Now >= deadline) return WaitTimedOut(wait, update);
             Report(fresh ? SessionPhase.Waiting : SessionPhase.WaitingForStorage, update.Describe());
@@ -198,6 +200,13 @@ internal sealed partial class SessionCoordinator
         {
             return StorageOfflineLaunch(ex);
         }
+        if (journal.State == OwnershipState.Migrated)
+            return new LaunchOutcome(LaunchStatus.Blocked, Ownership.MigratedMessage);
+        if (journal.State == OwnershipState.Migrating)
+            return new LaunchOutcome(LaunchStatus.Blocked, $"{journal.Owner?.DisplayName} is migrating the library to Google Drive. Retry after the migration completes.");
+        if (journal.State == OwnershipState.Maintenance)
+            return new LaunchOutcome(LaunchStatus.Waiting, $"{journal.Owner?.DisplayName} is running '{journal.Reason}'. Medal can open once maintenance releases the library.",
+                Wait: LaunchWait.OwnedElsewhere, Journal: journal);
         if (Platform.PersistentMediaRefresh.IsPending(journal))
             return new LaunchOutcome(LaunchStatus.Blocked, "A persistent media refresh retains ownership. Retry its exact refresh-media review before opening Medal.", journal.SessionId);
         if (EnrollmentOwnership.IsPending(journal) && journal.Owner?.DeviceId == Me.DeviceId)
@@ -210,8 +219,8 @@ internal sealed partial class SessionCoordinator
         {
             var previous = ResolveOwnSession(journal);
             if (previous is not null) return previous;
-            // As with a recovery that had to retry, sign-in finishes the old session without reacquiring the library.
-            if (atSignIn)
+            // A PC that waited through this PC's interrupted shutdown gets the library; otherwise sign-in starts Medal as usual.
+            if (atSignIn && AnotherPcIsWaiting())
                 return new LaunchOutcome(LaunchStatus.RecoveredPreviousSession, "This PC recovered and released its previous session.");
             try { journal = store.ReadJournal(); }
             catch (StorageActionRequiredException ex) { return StorageActionLaunch(ex); }
@@ -242,6 +251,16 @@ internal sealed partial class SessionCoordinator
                 Wait: LaunchWait.OwnedElsewhere, Journal: journal);
         }
         return StartSession();
+    }
+
+    /// <summary>
+    /// Whether another PC asked for the library. A request this PC left itself does not count. When the requests
+    /// cannot be read, sign-in keeps the library released rather than risk taking it from a waiting PC.
+    /// </summary>
+    private bool AnotherPcIsWaiting()
+    {
+        try { return store.PendingRequests(clock.Now).Any(r => r.Device.DeviceId != Me.DeviceId); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
     }
 
     private LaunchOutcome CheckRunningSession(OwnershipRecord journal, string? expectedSession = null)
@@ -481,13 +500,29 @@ internal sealed partial class SessionCoordinator
         if (options.ReplaceLocalLibrary) return;
         var local = library.Read();
         string digest = local.Digest();
-        if (digest == target.Manifest.SnapshotDigest) return;
+        if (digest == target.Manifest.SnapshotDigest || library.MatchesLocalProjection(target.Snapshot)) return;
         if (local.RowCount("contents") == 0 && local.RowCount("deleted_contents") == 0) return;
+        string? previousDigest = MedalSchema.PreviousSnapshotDigest(local);
+        if (previousDigest == target.Manifest.SnapshotDigest) return;
         bool pruned = false;
-        foreach (var (_, manifest) in store.Generations.Chain(target.Manifest.Generation).Skip(1))
+        GenerationRetention? retention = null;
+        foreach (var (number, manifest) in store.Generations.Chain(target.Manifest.Generation).Skip(1))
         {
-            if (manifest is null) { pruned = true; continue; }
-            if (manifest.SnapshotDigest == digest) return;
+            if (manifest is null)
+            {
+                if (store.IsCloud)
+                {
+                    retention ??= store.Generations.ReadRetention();
+                    if (retention?.Find(number) is { Committed: true, SnapshotDigest: { } proof })
+                    {
+                        if (proof == digest || proof == previousDigest) return;
+                        continue;
+                    }
+                }
+                pruned = true;
+                continue;
+            }
+            if (manifest.SnapshotDigest == digest || manifest.SnapshotDigest == previousDigest) return;
         }
         throw new UnsafeOperationException(
             "This PC's Medal library has changes that were never shared, usually because Medal was opened without medal-sync. "

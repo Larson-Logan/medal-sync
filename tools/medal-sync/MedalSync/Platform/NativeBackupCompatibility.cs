@@ -21,11 +21,11 @@ internal static class NativeBackupCompatibility
         // local DB. A stale old-folder map could first restore another backup.
         using var key = Registry.CurrentUser.CreateSubKey(@"Software\Medal\ClipFolders");
         object? original = key.GetValue(config.AccountId);
-        if (original is string path && WindowsPath.TryParse(path, out var parsed, out _) && parsed.Equals(config.Capture)) return;
+        if (original is string path && WindowsPath.TryParse(path, out var parsed, out _) && parsed.Equals(config.RecordingCapture)) return;
         string saved = Path.Combine(state.Root, "native-backup-originals.json");
         if (!File.Exists(saved)) AtomicFile.CreateNew(saved, Json.Serialize(new { format = 1, accountId = config.AccountId, original }));
-        key.SetValue(config.AccountId, config.Capture.Display, RegistryValueKind.String);
-        if (key.GetValue(config.AccountId) as string != config.Capture.Display)
+        key.SetValue(config.AccountId, config.RecordingCapture.Display, RegistryValueKind.String);
+        if (key.GetValue(config.AccountId) as string != config.RecordingCapture.Display)
             throw new UnsafeOperationException("Medal capture-folder registry readback failed.");
     }
 }

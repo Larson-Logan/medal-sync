@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MedalSync.Util;
@@ -17,6 +19,7 @@ internal static class ReferenceRelocation
     private const string OverlayProperty = "keyboardOverlayFilePath";
     private const string OverlayField = "metadata:$." + OverlayProperty;
     private static readonly JsonDocumentOptions MetadataOptions = new() { MaxDepth = 256 };
+    private static readonly JsonSerializerOptions PathJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public static IReadOnlyList<Relocation> Plan(LibrarySnapshot snapshot, WindowsPath fromRoot, WindowsPath toRoot)
     {
@@ -50,14 +53,12 @@ internal static class ReferenceRelocation
             {
                 if (move.Field == OverlayField)
                 {
-                    if (copy[metadata] is not JsonbCell json
-                        || JsonNode.Parse(json.Json, documentOptions: MetadataOptions) is not JsonObject node
-                        || node[OverlayProperty] is not JsonValue overlay || !overlay.TryGetValue<string>(out string? value)
-                        || value != move.Original) continue;
+                    if (copy[metadata] is not JsonbCell json) continue;
                     // A missing source cannot verify any same-named file at the destination.
-                    if (missingOptional?.Contains(move.From.Key) == true) node.Remove(OverlayProperty);
-                    else node[OverlayProperty] = move.To.Display;
-                    copy[metadata] = new JsonbCell(node.ToJsonString());
+                    string? changed = missingOptional?.Contains(move.From.Key) == true
+                        ? RemoveOverlay(json.Json, move.Original) : ReplaceOverlay(json.Json, move);
+                    if (changed is null) continue;
+                    copy[metadata] = new JsonbCell(changed);
                     applied++;
                     continue;
                 }
@@ -75,5 +76,31 @@ internal static class ReferenceRelocation
         }
         var tables = snapshot.Tables.Select(t => t.Name == "contents" ? t with { Rows = rows } : t);
         return LibrarySnapshot.Create(snapshot.AccountId, snapshot.SchemaVersion, snapshot.SchemaFingerprint, tables);
+    }
+
+    private static string? ReplaceOverlay(string json, Relocation move)
+    {
+        // Snapshot digests cover the original JSON text. Change only the path's string token,
+        // preserving the rest of the metadata, including the form of Unicode characters.
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { MaxDepth = MetadataOptions.MaxDepth });
+        while (reader.Read())
+        {
+            if (reader.CurrentDepth != 1 || reader.TokenType != JsonTokenType.PropertyName || !reader.ValueTextEquals(OverlayProperty)) continue;
+            if (!reader.Read() || reader.TokenType != JsonTokenType.String || !reader.ValueTextEquals(move.Original)) return null;
+            int start = (int)reader.TokenStartIndex;
+            int end = (int)reader.BytesConsumed;
+            return Encoding.UTF8.GetString(bytes.AsSpan(0, start)) + JsonSerializer.Serialize(move.To.Display, PathJson)
+                + Encoding.UTF8.GetString(bytes.AsSpan(end));
+        }
+        return null;
+    }
+
+    private static string? RemoveOverlay(string json, string expected)
+    {
+        if (JsonNode.Parse(json, documentOptions: MetadataOptions) is not JsonObject node
+            || node[OverlayProperty] is not JsonValue overlay || !overlay.TryGetValue<string>(out string? value) || value != expected) return null;
+        node.Remove(OverlayProperty);
+        return node.ToJsonString();
     }
 }

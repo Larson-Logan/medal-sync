@@ -40,8 +40,12 @@ internal static class InventoryText
             text.AppendLine($"  by folder: {string.Join(", ", t.TopLevelFiles.Select(p => $"{p.Key} {p.Value}"))}");
         }
         text.AppendLine($"Drives: {string.Join("; ", r.Drives.Select(d => $"{d.Letter} {d.Type} {d.Format} {d.FreeGb?.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) ?? "?"} GB free"))}");
-        text.AppendLine($"Proposed drive {r.ProposedDrive}: {(r.ProposedDriveFree ? "free" : "IN USE")}");
-        if (!r.ProposedDriveFree) blockers.Add($"{r.ProposedDrive} is already in use on this PC.");
+        if (r.DirectCapture is { } direct) text.AppendLine($"Direct recording folder: {direct}");
+        else
+        {
+            text.AppendLine($"Proposed drive {r.ProposedDrive}: {(r.ProposedDriveFree ? "free" : "IN USE")}");
+            if (!r.ProposedDriveFree) blockers.Add($"{r.ProposedDrive} is already in use on this PC.");
+        }
         foreach (var v in r.StorageVolumes ?? [])
         {
             text.AppendLine(v.Volume is null
@@ -52,8 +56,9 @@ internal static class InventoryText
         }
         if (r.Capacity is { } c)
         {
-            text.AppendLine($"Cache capacity: {c.Summary}");
-            if (!c.Admitted) blockers.Add("The cache SSD cannot absorb a full session.");
+            text.AppendLine($"{(r.DirectCapture is null ? "Cache" : "Recording")} capacity: {c.Summary}");
+            if (!c.Admitted) blockers.Add(r.DirectCapture is null ? "The cache SSD cannot absorb a full session."
+                : "The recording folder cannot hold a full session.");
         }
         text.AppendLine("Startup entries (each should say via medal-sync once startup is rewired):");
         foreach (var (name, value) in r.StartupEntries) text.AppendLine($"  {name}{(value is null ? "" : $" = {value}")}");

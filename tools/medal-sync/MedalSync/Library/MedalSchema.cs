@@ -13,8 +13,7 @@ internal sealed record SchemaInfo(
     long? DefinitionsVersion)
 {
     public bool IsSupported =>
-        UserVersion == MedalSchema.SupportedUserVersion
-        && MedalSchema.SupportedFingerprints.Contains(Fingerprint)
+        MedalSchema.IsSupported(UserVersion, Fingerprint)
         && DefinitionsVersion == MedalSchema.SupportedDefinitionsVersion;
 }
 
@@ -24,19 +23,52 @@ internal sealed record SchemaInfo(
 /// </summary>
 internal static partial class MedalSchema
 {
-    public const long SupportedUserVersion = 4;
+    private const string Version4Fingerprint = "5d696e3f51fe0b52494cd0c50b011540f7f2db117295ba11b9226579fdea6420";
+    private const string Version5Fingerprint = "a3c0354bf126b9c33ce485b1ecaf575b786096afbe0190fd40ec799471accac4";
+    public const string StoryboardPath = "storyboard_path";
 
     /// <summary><c>content_counts.__defsVersion</c>: the counter trigger definitions.</summary>
     public const long SupportedDefinitionsVersion = 3;
 
     /// <summary>
-    /// SHA-256 of the normalized schema of Medal 2643.583.1 (recorder 2643.3040.1),
-    /// read from the owner's library on 2026-10-24. The test fixture reproduces it.
+    /// Normalized schema fingerprints from Medal 2643.583.1 and 2649.702.1.
     /// </summary>
-    public static readonly IReadOnlySet<string> SupportedFingerprints = new HashSet<string>(StringComparer.Ordinal)
+    public static IReadOnlyList<string> SupportedFingerprints { get; } = [Version4Fingerprint, Version5Fingerprint];
+
+    public static bool IsSupported(long version, string fingerprint) =>
+        (version, fingerprint) is (4, Version4Fingerprint) or (5, Version5Fingerprint);
+
+    /// <summary>Medal's v4 to v5 migration adds a single nullable column with no default.</summary>
+    public static LibrarySnapshot UpgradeSnapshot(LibrarySnapshot snapshot, long targetVersion, string targetFingerprint)
     {
-        "5d696e3f51fe0b52494cd0c50b011540f7f2db117295ba11b9226579fdea6420",
-    };
+        if ((snapshot.SchemaVersion, snapshot.SchemaFingerprint, targetVersion, targetFingerprint)
+            is not (4, Version4Fingerprint, 5, Version5Fingerprint)) return snapshot;
+
+        var contents = snapshot.Table("contents");
+        var upgraded = contents with
+        {
+            Columns = [.. contents.Columns, StoryboardPath],
+            Rows = contents.Rows.Select(row => (IReadOnlyList<Cell?>)[.. row, null]).ToArray(),
+        };
+        return LibrarySnapshot.Create(snapshot.AccountId, targetVersion, targetFingerprint,
+            [upgraded, snapshot.Table("deleted_contents"), snapshot.Table("content_counts")]);
+    }
+
+    /// <summary>Proves an upgraded local library still matches older history when all new cells are null.</summary>
+    public static string? PreviousSnapshotDigest(LibrarySnapshot snapshot)
+    {
+        if ((snapshot.SchemaVersion, snapshot.SchemaFingerprint) is not (5, Version5Fingerprint)) return null;
+        var contents = snapshot.Table("contents");
+        if (contents.Columns[^1] != StoryboardPath || contents.Rows.Any(row => row[^1] is not null)) return null;
+
+        var previous = contents with
+        {
+            Columns = contents.Columns.SkipLast(1).ToArray(),
+            Rows = contents.Rows.Select(row => (IReadOnlyList<Cell?>)row.SkipLast(1).ToArray()).ToArray(),
+        };
+        return LibrarySnapshot.Create(snapshot.AccountId, 4, Version4Fingerprint,
+            [previous, snapshot.Table("deleted_contents"), snapshot.Table("content_counts")]).Digest();
+    }
 
     /// <summary>Tables that make up the shared library, in canonical order.</summary>
     public static readonly IReadOnlyList<string> LibraryTables = ["contents", "deleted_contents", "content_counts"];

@@ -83,6 +83,52 @@ public sealed partial class SessionTests
     }
 
     [Fact]
+    public void Schema5SessionVerifiesAndPublishesStoryboardFilesAfterSchema4()
+    {
+        var pc = Computer(FirstPc, "first");
+        AssertStarted(pc.Coordinator.Launch());
+        string session = _store.ReadJournal().SessionId!;
+        MedalFixture.UpgradeToSchema5(pc.Database);
+        const string storyboard = @"M:\Clips\Thumbnails\one-storyboard.jpg";
+        using (var db = MedalFixture.Open(pc.Database))
+            MedalFixture.Execute(db, "UPDATE contents SET storyboard_path = $path", ("$path", storyboard));
+        pc.Medal.Running = false;
+
+        var blocked = pc.Coordinator.Finish(session);
+        Assert.Equal(FinishStatus.Blocked, blocked.Status);
+        Assert.Contains(storyboard, blocked.Message, StringComparison.Ordinal);
+        Assert.Empty(pc.Mount.Forgotten);
+
+        _assets.OnServerFiles.Add(storyboard);
+        Assert.Equal(FinishStatus.Published, pc.Coordinator.Finish(session).Status);
+        Assert.Equal(OwnershipState.Clean, _store.ReadJournal().State);
+        Assert.Equal(4, _store.Generations.Read(0).Snapshot.SchemaVersion);
+        var published = _store.Generations.Read(1);
+        Assert.Equal(5, published.Snapshot.SchemaVersion);
+        Assert.Contains(AssetInventory.Collect(published.Snapshot), asset => asset.Path == storyboard && asset.Role == AssetRole.Required);
+
+        var second = Computer(SecondPc, "second");
+        LibraryRestorer.Restore(second.Database, _store.Generations.Read(0).Snapshot,
+            new(MedalFixture.AccountId, _fixture.PathFor("backups")), _clock.Now);
+        MedalFixture.UpgradeToSchema5(second.Database);
+        AssertStarted(second.Coordinator.Launch());
+        Assert.Equal(published.Snapshot.Digest(), LibraryDatabase.ReadSnapshot(second.Database, MedalFixture.AccountId).Digest());
+    }
+
+    [Fact]
+    public void Schema5LaunchRecognizesAnAlreadyMigratedSchema4Library()
+    {
+        var pc = Computer(FirstPc, "first");
+        var committed = _store.Generations.Read(0).Snapshot;
+        LibraryRestorer.Restore(pc.Database, committed, new(MedalFixture.AccountId, _fixture.PathFor("backups")), _clock.Now);
+        MedalFixture.UpgradeToSchema5(pc.Database);
+        string before = LibraryDatabase.ReadSnapshot(pc.Database, MedalFixture.AccountId).Digest();
+
+        AssertStarted(pc.Coordinator.Launch());
+        Assert.Equal(before, LibraryDatabase.ReadSnapshot(pc.Database, MedalFixture.AccountId).Digest());
+    }
+
+    [Fact]
     public void UpdateDuringFinalVerificationRetainsSessionAndCanRetryWithCurrentVersions()
     {
         var compatibility = new FakeCompatibility();
