@@ -92,7 +92,8 @@ public sealed class ReplicationTests : IDisposable
         var copy = ReplicationPlan.Arguments("copy", "source", "dest", "list", "config", versionDirectory: "dest/.medal-sync-history/attempt");
         Assert.Contains("--backup-dir", copy);
         Assert.DoesNotContain("--immutable", copy);
-        Assert.Contains("--checksum", copy);
+        Assert.Contains("--checksum", copy); // A same-size conflict is versioned and replaced, not left for check to refuse.
+        Assert.DoesNotContain("--size-only", copy);
         var check = ReplicationPlan.Arguments("check", "source", "dest", "list", "config", versionDirectory: "dest/.medal-sync-history/attempt");
         Assert.Contains("--download", check);
         Assert.DoesNotContain("--backup-dir", check);
@@ -124,6 +125,10 @@ public sealed class ReplicationTests : IDisposable
         var copy = ReplicationPlan.Arguments("copy", @"E:\Clips", "onedrive:MedalSync/id", "list", "credentials");
         Assert.Contains("--files-from-raw", copy);
         Assert.Contains("--immutable", copy);
+        // Copy matches existing files by size instead of hashing every file on both sides; the following
+        // check --download reads the bytes, and a same-size difference fails there.
+        Assert.Contains("--size-only", copy);
+        Assert.DoesNotContain("--checksum", copy);
         Assert.DoesNotContain("sync", copy);
         var check = ReplicationPlan.Arguments("check", @"E:\Clips", "onedrive:MedalSync/id", "list", "credentials");
         Assert.Contains("--download", check);

@@ -8,7 +8,13 @@ internal sealed record VerifiedMedia(string Path, long Bytes, DateTime ModifiedU
 internal sealed record DestinationVerification(int Format, string Binding, string SnapshotDigest,
     DateTimeOffset FullVerifiedAt, int PassesSinceFull, IReadOnlyList<VerifiedMedia> Files, string Integrity = "", bool IdleCheckpoint = false);
 
-/// <summary>Private per-destination evidence. Removing it before a pass makes interruption fall back to a full pass.</summary>
+/// <summary>
+/// Private per-destination evidence of the last completed pass. It is replaced atomically only when a pass
+/// completes, so an interrupted or failed attempt leaves the previous evidence in place and the retry repeats
+/// exactly the checks that did not finish: media that is new, changed or failed is byte-verified again (its identity
+/// differs from the receipt), and a due full pass stays due. Attempts copy only that media, with <c>--immutable</c>
+/// or into a history folder, so they never alter destination files the receipt vouches for.
+/// </summary>
 internal sealed class ReplicationVerification(MedalSyncConfig config, LocalState state, string source, string destination,
     string snapshotDigest, IReadOnlyList<string> files, DateTimeOffset now)
 {
@@ -61,7 +67,6 @@ internal sealed class ReplicationVerification(MedalSyncConfig config, LocalState
         string binding = Binding;
         var previous = Read(binding);
         Directory.CreateDirectory(Path.GetDirectoryName(ReceiptPath)!);
-        File.Delete(ReceiptPath);
         var before = Identify();
         bool full = previous is null || !previous.IdleCheckpoint
             && previous.PassesSinceFull >= config.Replication!.FullVerifyEveryHandoffs - 1
@@ -70,7 +75,7 @@ internal sealed class ReplicationVerification(MedalSyncConfig config, LocalState
         var delta = before.Where(f => full || !old.TryGetValue(f.Path, out var prior) || prior != f).ToArray();
         var changed = delta.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
         var unchanged = before.Where(f => !changed.Contains(f.Path)).Select(f => f.Path).ToArray();
-        // A failed copy, listing, byte check, cancellation or source recheck leaves no reusable receipt.
+        // A failed copy, listing, byte check, cancellation or source recheck records nothing; the previous receipt stays.
         report(delta.Length, delta.Sum(f => f.Bytes), full);
         if (unchanged.Length > 0) listing(unchanged);
         transfer(delta.Select(f => f.Path).ToArray(), full);

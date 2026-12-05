@@ -68,11 +68,13 @@ internal static class ReplicationPlan
         List<string> arguments = [command, source, target, "--config", configPath, "--files-from-raw", fileList,
             "--retries", "2", "--low-level-retries", "3", "--contimeout", "10s", "--timeout", "60s", "--transfers", "2", MountPlan.UseMmap];
         // Immutable prevents silent replacement. Download verification compares bytes on backends without a common hash.
+        // Every copy is followed by check --download, which reads the bytes. Immutable copies therefore match existing
+        // files by size instead of hashing every file on both sides first; a same-size difference fails that check.
+        // Versioned copies keep --checksum so a same-size conflict is moved to history and replaced.
         if (command == "copy")
         {
-            arguments.Add("--checksum");
-            if (versionDirectory is null) arguments.Add("--immutable");
-            else arguments.AddRange(["--backup-dir", versionDirectory]);
+            if (versionDirectory is null) arguments.AddRange(["--size-only", "--immutable"]);
+            else arguments.AddRange(["--checksum", "--backup-dir", versionDirectory]);
         }
         else arguments.AddRange(["--one-way", sizeOnly ? "--size-only" : "--download"]);
         if (bandwidthLimitMiB is { } bandwidth)

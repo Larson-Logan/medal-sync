@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Finish no longer stops with "Medal reopened during replication" while Medal is closed. Medal Sync's own programs (`medal-sync`, `medal-sync-launch` and setup) start with "Medal", and one that exited during the check, such as a status or update check, was taken for Medal. The session stayed on the PC until another finish attempt.
+- Verification before handoff wastes far less time. An interrupted finish (a shutdown, a reboot, Medal reopening, a storage outage) no longer throws away the last verification evidence: the retry reads back only new or changed clips instead of the whole library. A full verification that was due stays due until it completes. Each copy also no longer hashes every clip on both sides before the byte check that reads them anyway, which roughly halves a full verification. With `conflictPolicy: version`, copies still compare hashes.
 
 ## 1.7.0 — 2026-12-04
 

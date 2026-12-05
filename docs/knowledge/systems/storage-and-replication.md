@@ -17,7 +17,7 @@ sources:
   - id: configuration
     resource: https://github.com/Larson-Logan/medal-sync/blob/dev/docs/configuration.md
     title: Configuration reference
-generated: { by: "codex/gpt-6", at: "2026-11-21T23:15:53Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-05T19:50:00Z" }
 status: draft
 ---
 
@@ -79,16 +79,22 @@ credentials.[^storage-guide]
 - `ReplicationPlan` selects only known media references. Then
   `Platform/StorageReplication.cs` runs `rclone copy` to immutable destinations
   followed by `rclone check`, which reads the files back with `--download`
-  (`Platform/ReplicaRemote.cs`). Cloud mode verifies both media and
+  (`Platform/ReplicaRemote.cs`). Immutable copies match existing files with
+  `--size-only`, because the check that follows reads the bytes. Versioned
+  copies (`conflictPolicy: version`) keep `--checksum`, so a same-size
+  conflict moves to history. Cloud mode verifies both media and
   generations. Google Drive lists MD5 hashes for history cache checks,
   while OneDrive and Dropbox use byte readback.[^platform-code]
 
 Cloud maintenance holds a lease while retention, primary or replica cleanup,
 or persistent-media refresh applies. A migration verifies media and generations
 on Google Drive before retiring its original ownership journal.[^storage-guide]
-- `ReplicationVerification` keeps private per-destination evidence of what
-  verified. Incremental verification reuses it, and removing it forces a full
-  pass.
+- `ReplicationVerification` keeps private per-destination evidence of the last
+  completed pass. Incremental verification reuses it, and removing it (as
+  `Invalidate` does after an audit, prune or failed optional retry) forces a
+  full pass. A pass replaces it atomically only when it completes. An
+  interrupted or failed attempt keeps the previous receipt, so the retry
+  byte-checks only media whose identity changed, and a due full pass stays due.
 - Primary storage and replicas with `"required": true` must verify before
   handoff. Optional replicas that cannot be reached are recorded in
   `replication/pending.json` and retried later (`ReadyReplicaRetry`).
