@@ -304,7 +304,10 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
                 _readBackFiles += count; _readBackBytes += bytes;
                 detail = $"{(full ? "Full" : "Incremental")} verification: reading back {count} file(s), {bytes} bytes; checking remaining file sizes.";
                 Report(SessionPhase.Verifying, detail, replica);
-            }, requireIdle, idleCheckpoint: idle);
+            }, requireIdle, idleCheckpoint: idle,
+            // A real difference, conflict or sign-in problem forces the next pass to copy and read back everything.
+            // An outage, a timeout or an interruption (Medal reopening, shutdown) keeps the last completed evidence.
+            discardsEvidence: ex => ex is RcloneFailedException rclone && !RcloneFailure.IsTransient(rclone));
         _verifiedDestinations++;
     }
 

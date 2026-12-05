@@ -14,6 +14,8 @@ internal sealed record DestinationVerification(int Format, string Binding, strin
 /// exactly the checks that did not finish: media that is new, changed or failed is byte-verified again (its identity
 /// differs from the receipt), and a due full pass stays due. Attempts copy only that media, with <c>--immutable</c>
 /// or into a history folder, so they never alter destination files the receipt vouches for.
+/// A failure that shows the destination itself is wrong (for example a size check finding unchanged media missing)
+/// discards the receipt instead: repeating only that size check would never copy the media back.
 /// </summary>
 internal sealed class ReplicationVerification(MedalSyncConfig config, LocalState state, string source, string destination,
     string snapshotDigest, IReadOnlyList<string> files, DateTimeOffset now)
@@ -61,8 +63,26 @@ internal sealed class ReplicationVerification(MedalSyncConfig config, LocalState
     private string ReceiptPath => Path.Combine(state.Root, "replication", "destinations",
         Hashing.Sha256Hex(System.Text.Encoding.UTF8.GetBytes(destination)) + ".json");
 
+    /// <param name="discardsEvidence">
+    /// True for a failure that shows the destination differs from the receipt, such as a real check difference or a
+    /// conflict. Such a failure removes the receipt so the next pass is full. An interruption or outage keeps it.
+    /// </param>
     public void Run(Action<IReadOnlyList<string>, bool> transfer, Action<IReadOnlyList<string>> listing,
-        Action<int, long, bool> report, Action requireUnchanged, bool idleCheckpoint = false)
+        Action<int, long, bool> report, Action requireUnchanged, bool idleCheckpoint = false, Func<Exception, bool>? discardsEvidence = null)
+    {
+        try
+        {
+            Verify(transfer, listing, report, requireUnchanged, idleCheckpoint);
+        }
+        catch (Exception ex) when (discardsEvidence?.Invoke(ex) == true)
+        {
+            Invalidate();
+            throw;
+        }
+    }
+
+    private void Verify(Action<IReadOnlyList<string>, bool> transfer, Action<IReadOnlyList<string>> listing,
+        Action<int, long, bool> report, Action requireUnchanged, bool idleCheckpoint)
     {
         string binding = Binding;
         var previous = Read(binding);

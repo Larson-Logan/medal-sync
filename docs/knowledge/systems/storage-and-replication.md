@@ -93,8 +93,13 @@ on Google Drive before retiring its original ownership journal.[^storage-guide]
   completed pass. Incremental verification reuses it, and removing it (as
   `Invalidate` does after an audit, prune or failed optional retry) forces a
   full pass. A pass replaces it atomically only when it completes. An
-  interrupted or failed attempt keeps the previous receipt, so the retry
-  byte-checks only media whose identity changed, and a due full pass stays due.
+  interrupted attempt (cancellation, a reopened Medal, or a transient rclone
+  failure as `RcloneFailure.IsTransient` defines it) keeps the previous
+  receipt, so the retry byte-checks only media whose identity changed, and a due
+  full pass stays due. A non-transient rclone failure, such as a real check
+  difference, discards it through `Run`'s `discardsEvidence`. Otherwise a size
+  check that finds unchanged media missing would repeat forever without copying
+  it back.
 - Primary storage and replicas with `"required": true` must verify before
   handoff. Optional replicas that cannot be reached are recorded in
   `replication/pending.json` and retried later (`ReadyReplicaRetry`).

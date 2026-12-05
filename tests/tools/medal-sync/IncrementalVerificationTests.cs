@@ -19,15 +19,38 @@ public sealed class IncrementalVerificationTests : IDisposable
         Directory.CreateDirectory(Source);
         File.WriteAllText(Path.Combine(Source, name), bytes);
     }
+    private sealed class Difference(string message) : IOException(message);
+
     private (string[] Bytes, string[] Sizes, bool Full) Pass(MedalSyncConfig? config = null, string target = "cloud:folder",
-        DateTimeOffset? now = null, Action? end = null, bool fail = false, string[]? files = null, bool idle = false)
+        DateTimeOffset? now = null, Action? end = null, bool fail = false, string[]? files = null, bool idle = false,
+        Exception? listingFails = null)
     {
         string[] bytes = [], sizes = [];
         bool full = false;
         new ReplicationVerification(config ?? Config, State, Source, target, new string('b', 64), files ?? ["one.mp4"], now ?? _now)
             .Run((delta, _) => { if (fail) throw new IOException("interrupted"); bytes = delta.ToArray(); },
-                same => sizes = same.ToArray(), (_, _, f) => full = f, end ?? (() => { }), idleCheckpoint: idle);
+                same => { if (listingFails is not null) throw listingFails; sizes = same.ToArray(); },
+                (_, _, f) => full = f, end ?? (() => { }), idleCheckpoint: idle, discardsEvidence: ex => ex is Difference);
         return (bytes, sizes, full);
+    }
+
+    [Fact]
+    public void ADifferenceInUnchangedMediaDiscardsTheEvidenceSoTheRetryCopiesEverything()
+    {
+        // Repeating only the size check would never copy a deleted destination file back.
+        Media("one.mp4"); Pass(); Pass();
+        Assert.Throws<Difference>(() => Pass(listingFails: new Difference("unchanged media is missing")));
+        var retry = Pass();
+        Assert.True(retry.Full);
+        Assert.Equal(new[] { "one.mp4" }, retry.Bytes);
+    }
+
+    [Fact]
+    public void AnOutageDuringTheSizeCheckKeepsTheEvidence()
+    {
+        Media("one.mp4"); Pass();
+        Assert.Throws<IOException>(() => Pass(listingFails: new IOException("storage offline")));
+        Assert.False(Pass().Full);
     }
 
     [Fact]

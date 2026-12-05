@@ -286,6 +286,35 @@ public sealed class ReplicationTests : IDisposable
     }
 
     [Fact]
+    public void OnlyARealDestinationDifferenceMakesTheNextFinishReadBackEverything()
+    {
+        var config = SyntheticStorage();
+        config = config with { Replication = config.Replication! with { FullVerifyEveryHandoffs = 10 } };
+        Directory.CreateDirectory(config.MountedCapture.Display);
+        File.Copy(config.ServerCapture.Append(MedalSyncConfig.StorageMarker).Display, config.MountedCapture.Append(MedalSyncConfig.StorageMarker).Display);
+        File.WriteAllText(config.MountedCapture.Append("clip.mp4").Display, "synthetic media bytes");
+        var state = new LocalState(_fixture.PathFor("state"));
+        string db = _fixture.CreateLibrary("source");
+        MedalFixture.AddContent(db, "a", video: @"M:\Clips\clip.mp4");
+        var snapshot = LibraryDatabase.ReadSnapshot(db, MedalFixture.AccountId);
+        Exception? sizeCheck = null;
+        var replication = new StorageReplication(config, state, () => { }, arguments =>
+        {
+            if (sizeCheck is not null && arguments.Contains("--size-only") && arguments[0] == "check") throw sizeCheck;
+        });
+        Assert.Equal(1, replication.Publish(snapshot).ReadBackFiles); // First pass is full.
+        Assert.Equal(0, replication.Publish(snapshot).ReadBackFiles);
+        sizeCheck = new RcloneFailedException("Synthetic offline primary", 1, hints: RcloneHints.Network, command: "check");
+        Assert.Throws<StorageOfflineException>(() => replication.Publish(snapshot));
+        sizeCheck = null;
+        Assert.Equal(0, replication.Publish(snapshot).ReadBackFiles); // An outage keeps the evidence.
+        sizeCheck = new RcloneFailedException("Synthetic missing destination file", 1, command: "check");
+        Assert.Throws<StorageActionRequiredException>(() => replication.Publish(snapshot));
+        sizeCheck = null;
+        Assert.Equal(1, replication.Publish(snapshot).ReadBackFiles); // A real difference copies and reads back everything.
+    }
+
+    [Fact]
     public void PreparationRefusesAnUnrelatedExistingLocalCollection()
     {
         var config = SyntheticStorage();

@@ -670,12 +670,15 @@ planned files and bytes to read back, summed across destinations.
 Private receipts under `replication/destinations/` bind the snapshot digest,
 library, source, destination, configuration, the rclone remote settings and
 per-file identities. Missing, damaged, foreign, expired or failed evidence forces
-a full pass. A receipt is replaced only when a pass completes. An interrupted or
-failed attempt (a shutdown, Medal reopening, an outage or a failed check) keeps
-the last completed receipt, so the retry is not a full pass just because of the
-interruption. Media that was new, changed or failed in that attempt is
-byte-verified again, and a full pass that was due stays due until one completes.
-Interrupted attempts do not count as passes.
+a full pass. A receipt is replaced only when a pass completes. An interrupted
+attempt (a shutdown, Medal reopening, a storage outage or a timeout) keeps the
+last completed receipt, so the retry is not a full pass just because of the
+interruption. Media that was new or changed in that attempt is byte-verified
+again, and a full pass that was due stays due until one completes. Interrupted
+attempts do not count as passes. A failure that shows the destination is wrong
+(a check finds a difference, such as an unchanged clip that went missing, or a
+conflict, quota or sign-in problem) discards the receipt, so the next pass
+copies and reads back everything.
 
 Each copy matches files that are already at the destination by size, then
 `rclone check --download` reads the bytes of every copied file. A same-size
