@@ -176,6 +176,48 @@ public sealed partial class SessionTests
     }
 
     [Fact]
+    public void LaggingPcKeepsStoryboardsWhenMedalMigratesAndFillsANewClipMidSession()
+    {
+        var (lagging, published, storyboard, _) = PublishSchema5WhileOtherPcLags();
+        AssertStarted(lagging.Coordinator.Launch());
+        // Medal updates itself after launch, migrates, records a clip and gives only that clip a storyboard.
+        MedalFixture.UpgradeToSchema5(lagging.Database);
+        const string video = @"M:\Clips\Clips\two.mp4", board = @"M:\Clips\Thumbnails\two-storyboard.jpg";
+        MedalFixture.AddContent(lagging.Database, "clip-2", video: video);
+        using (var db = MedalFixture.Open(lagging.Database))
+            MedalFixture.Execute(db, "UPDATE contents SET storyboard_path = $path WHERE local_content_id = 'clip-2'", ("$path", board));
+        _assets.OnServerFiles.Add(video);
+        _assets.OnServerFiles.Add(board);
+        lagging.Medal.Running = false;
+
+        Assert.Equal(FinishStatus.Published, lagging.Coordinator.Finish(_store.ReadJournal().SessionId!).Status);
+        var contents = _store.Generations.Read(2).Snapshot.Table("contents");
+        int id = contents.ColumnIndex("local_content_id");
+        int column = contents.ColumnIndex(MedalSchema.StoryboardPath);
+        Assert.Equal(published.RowCount("contents") + 1, contents.Rows.Count);
+        foreach (var row in contents.Rows)
+            Assert.Equal(TableSnapshot.Text(row[id]) == "clip-2" ? board : storyboard, TableSnapshot.Text(row[column]));
+    }
+
+    [Fact]
+    public void LiftLeavesAClearedStoryboardAloneOnAPcThatRestoredTheColumn()
+    {
+        var (_, _, storyboard, updated) = PublishSchema5WhileOtherPcLags();
+        const string board = @"M:\Clips\Thumbnails\two-storyboard.jpg";
+        MedalFixture.AddContent(updated.Database, "clip-2", video: @"M:\Clips\Clips\two.mp4");
+        using (var db = MedalFixture.Open(updated.Database))
+            MedalFixture.Execute(db, "UPDATE contents SET storyboard_path = $path WHERE local_content_id = 'clip-2'", ("$path", board));
+        var basis = LibraryDatabase.ReadSnapshot(updated.Database, MedalFixture.AccountId);
+        // Medal cleared every other clip's storyboard; clip-2 still has the basis value, so the column was restored here.
+        using (var db = MedalFixture.Open(updated.Database))
+            MedalFixture.Execute(db, "UPDATE contents SET storyboard_path = NULL WHERE local_content_id <> 'clip-2'");
+        var local = LibraryDatabase.ReadSnapshot(updated.Database, MedalFixture.AccountId);
+
+        Assert.False(string.IsNullOrEmpty(storyboard));
+        Assert.Equal(local.Digest(), MedalSchema.Lift(local, basis).Digest());
+    }
+
+    [Fact]
     public void LaggingPcRecognizesItsOwnLiftedGenerationAfterTheOtherPcPublishes()
     {
         var (lagging, _, _, updated) = PublishSchema5WhileOtherPcLags();

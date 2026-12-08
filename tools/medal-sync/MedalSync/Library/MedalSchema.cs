@@ -99,8 +99,8 @@ internal static partial class MedalSchema
 
     /// <summary>
     /// Whether <see cref="Lift"/> against a basis of that schema could change <paramref name="local"/>:
-    /// the basis is newer, or the local library has an appended column it never filled. Lets callers
-    /// skip loading a generation's rows when only its manifest is needed.
+    /// the basis is newer, or an appended column has empty cells. Lets callers skip loading a
+    /// generation's rows when only its manifest is needed.
     /// </summary>
     public static bool CanLift(LibrarySnapshot local, long basisVersion, string basisFingerprint)
     {
@@ -110,17 +110,23 @@ internal static partial class MedalSchema
         if (localRank < basisRank) return true;
         var contents = local.Table("contents");
         return Schemas.Skip(1).Take(localRank).SelectMany(s => s.Columns)
-            .Any(column => contents.Rows.All(row => row[contents.ColumnIndex(column)] is null));
+            .Any(column => contents.Rows.Any(row => row[contents.ColumnIndex(column)] is null));
     }
 
     /// <summary>
     /// The local library as the shared library of <paramref name="basis"/> holds it. Medal updates
     /// reach PCs on different days, so a PC can be a schema behind the generation it started from.
     /// It cannot store the columns a later Medal appended, so each row it kept carries the values
-    /// <paramref name="basis"/> had for that clip (by <c>local_content_id</c>). A local column that
-    /// is entirely null was never filled on this PC (Medal has only just migrated) and is treated
-    /// the same way. Nothing is lost when a lagging PC publishes, and an unchanged library lifts
-    /// to exactly <paramref name="basis"/>. A local schema newer than the basis is returned as is.
+    /// <paramref name="basis"/> had for that clip (by <c>local_content_id</c>).
+    /// <para>
+    /// Medal can also update and migrate during such a session: the column then exists locally,
+    /// empty for every clip that was restored without it, while the new Medal may fill it for new
+    /// clips. A column counts as dropped on this PC when none of the values <paramref name="basis"/>
+    /// has for it survive locally; only its empty cells are then filled from the basis. A PC that
+    /// restored the column keeps at least one of those values, so nothing is resurrected for it.
+    /// </para>
+    /// Nothing is lost when a lagging PC publishes, and an unchanged library lifts to exactly
+    /// <paramref name="basis"/>. A local schema newer than the basis is returned as is.
     /// </summary>
     public static LibrarySnapshot Lift(LibrarySnapshot local, LibrarySnapshot basis)
     {
@@ -131,24 +137,27 @@ internal static partial class MedalSchema
         var lifted = ConvertSnapshot(local, basis.SchemaVersion, basis.SchemaFingerprint);
         var contents = lifted.Table("contents");
         var source = basis.Table("contents");
-        var carried = Schemas.Skip(1).Take(basisRank).SelectMany(s => s.Columns)
-            .Select(column => (Index: contents.ColumnIndex(column), Source: source.ColumnIndex(column)))
-            .Where(c => contents.Rows.All(row => row[c.Index] is null)
-                && source.Rows.Any(row => row[c.Source] is not null))
-            .ToArray();
-        if (carried.Length == 0) return lifted;
-
         string key = NaturalKey("contents");
         int id = contents.ColumnIndex(key);
         int sourceId = source.ColumnIndex(key);
         var previous = source.Rows
             .Where(row => TableSnapshot.Text(row[sourceId]) is not null)
             .ToDictionary(row => TableSnapshot.Text(row[sourceId])!, StringComparer.Ordinal);
+        IReadOnlyList<Cell?>? Before(IReadOnlyList<Cell?> row) =>
+            TableSnapshot.Text(row[id]) is { } clip && previous.TryGetValue(clip, out var before) ? before : null;
+
+        var carried = Schemas.Skip(1).Take(basisRank).SelectMany(s => s.Columns)
+            .Select(column => (Index: contents.ColumnIndex(column), Source: source.ColumnIndex(column)))
+            .Where(c => source.Rows.Any(row => row[c.Source] is not null)
+                && !contents.Rows.Any(row => row[c.Index] is not null && Equals(row[c.Index], Before(row)?[c.Source])))
+            .ToArray();
+        if (carried.Length == 0) return lifted;
+
         var rows = contents.Rows.Select(row =>
         {
-            if (TableSnapshot.Text(row[id]) is not { } clip || !previous.TryGetValue(clip, out var before)) return row;
+            if (Before(row) is not { } before || carried.All(c => row[c.Index] is not null)) return row;
             var copy = row.ToArray();
-            foreach (var (index, from) in carried) copy[index] = before[from];
+            foreach (var (index, from) in carried) copy[index] ??= before[from];
             return (IReadOnlyList<Cell?>)copy;
         }).ToArray();
         return LibrarySnapshot.Create(lifted.AccountId, lifted.SchemaVersion, lifted.SchemaFingerprint,
