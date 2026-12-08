@@ -652,13 +652,15 @@ retries. Ownership and cached clips remain on this PC throughout.
 
 ### Incremental verification
 
-Always-full byte verification remains the default. To reduce read-back for a
-large library, set `replication.fullVerifyEveryHandoffs` above 1 (at most 100).
-Between full passes, new or changed files are copied and byte-verified; unchanged
-files get a presence and size check using [rclone check --size-only](https://rclone.org/commands/rclone_check/).
-The full pass repeats every N successful replication passes per destination
-(including retries), or after `fullVerifyEveryDays` days (default 7, at most 30),
-whichever comes first. Set the handoff count back to 1 to always read all bytes.
+Verification is incremental by default. Between full passes, new or changed files
+are copied and byte-verified; unchanged files get a presence and size check using
+[rclone check --size-only](https://rclone.org/commands/rclone_check/). The full pass
+repeats every `replication.fullVerifyEveryHandoffs` successful replication passes
+per destination (default 50, at most 100, including retries), or after
+`fullVerifyEveryDays` days (default 30, at most 30), whichever comes first. A
+destination with no verification receipt, or whose last check failed or found a
+difference, always gets a full pass. Set the handoff count to 1 to read all bytes
+back on every handoff.
 
 This is a deliberate tradeoff: same-size corruption of an unchanged destination
 file can remain undetected until the next full pass. File identity uses its size

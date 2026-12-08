@@ -103,8 +103,9 @@ on Google Drive before retiring its original ownership journal.[^storage-guide]
 - Primary storage and replicas with `"required": true` must verify before
   handoff. Optional replicas that cannot be reached are recorded in
   `replication/pending.json` and retried later (`ReadyReplicaRetry`).
-- Full verification is the default. `replication.fullVerifyEveryHandoffs`
-  enables incremental verification.
+- Verification is incremental by default: a full read-back at most every 50
+  passes (`replication.fullVerifyEveryHandoffs`) or 30 days
+  (`fullVerifyEveryDays`); `1` restores always-full.
 - rclone's error text is never stored or shown, only the kind of failure
   (`RcloneFailure`), because it can contain credentials or private file names.
 - While the library is Ready:

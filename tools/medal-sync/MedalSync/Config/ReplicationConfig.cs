@@ -32,9 +32,29 @@ internal sealed record ReplicationConfig(string? LocalCopyRoot, string? RcloneCo
     public int? BandwidthLimitMiB { get; init; }
     public ReplicaConflictPolicy ConflictPolicy { get; init; } = ReplicaConflictPolicy.Stop;
 
-    // One keeps the original always-full verification. Incremental verification is explicitly opt-in.
-    public int FullVerifyEveryHandoffs { get; init; } = 1;
-    public int FullVerifyEveryDays { get; init; } = 7;
+    /// <summary>
+    /// Between full passes, new or changed files are copied and byte-verified and unchanged ones get a size check.
+    /// Reading every clip back on every handoff made each switch read the whole library (tens of GB) twice for no
+    /// practical gain, so the default is a full pass at most every 50 passes or 30 days. 1 restores always-full.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int FullVerifyEveryHandoffs { get => FullVerifyEveryHandoffsSetting ?? DefaultFullVerifyEveryHandoffs; init => FullVerifyEveryHandoffsSetting = value; }
+
+    /// <summary>Maximum age of the last full verification; see <see cref="FullVerifyEveryHandoffs"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int FullVerifyEveryDays { get => FullVerifyEveryDaysSetting ?? DefaultFullVerifyEveryDays; init => FullVerifyEveryDaysSetting = value; }
+
+    public const int DefaultFullVerifyEveryHandoffs = 50;
+    public const int DefaultFullVerifyEveryDays = 30;
+
+    // Stored only when set, so saving a configuration (the wizard writes every field) never pins today's default.
+    [System.Text.Json.Serialization.JsonPropertyName("fullVerifyEveryHandoffs")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? FullVerifyEveryHandoffsSetting { get; init; }
+
+    [System.Text.Json.Serialization.JsonPropertyName("fullVerifyEveryDays")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? FullVerifyEveryDaysSetting { get; init; }
 
     /// <summary>
     /// Launch checks every rclone remote's sign-in before taking ownership. <c>WARN</c> (the default) shows a notice and

@@ -11,7 +11,7 @@ public sealed class IncrementalVerificationTests : IDisposable
     private readonly DateTimeOffset _now = DateTimeOffset.UtcNow;
     private MedalSyncConfig Config => new(1, new string('a', 32), MedalFixture.AccountId, @"C:\Journal", @"C:\Media",
         @"M:\Clips", @"E:\Cache", "rclone.exe", new(5, 20, 20, 300, 30, 1000, 2, 53682), 4, [])
-        { StorageMode = StorageMode.Local, Replication = new(null, null, []) { FullVerifyEveryHandoffs = 3 } };
+        { StorageMode = StorageMode.Local, Replication = new(null, null, []) { FullVerifyEveryHandoffs = 3, FullVerifyEveryDays = 7 } };
     private string Source => _fixture.PathFor("media");
     private LocalState State => new(_fixture.PathFor("state"));
     private void Media(string name, string bytes = "synthetic")
@@ -138,12 +138,16 @@ public sealed class IncrementalVerificationTests : IDisposable
     }
 
     [Fact]
-    public void DefaultAlwaysChecksBytesAndBoundsAreValidated()
+    public void DefaultChecksIncrementallyAndBoundsAreValidated()
     {
         Media("one.mp4");
         var config = Config with { Replication = new(null, null, []) };
-        Assert.True(Pass(config).Full);
-        Assert.True(Pass(config).Full);
+        Assert.True(Pass(config).Full); // No receipt yet.
+        Assert.False(Pass(config).Full);
+        Assert.True(Pass(config, now: _now.AddDays(ReplicationConfig.DefaultFullVerifyEveryDays)).Full);
+        var always = Config with { Replication = new(null, null, []) { FullVerifyEveryHandoffs = 1 } };
+        Assert.True(Pass(always).Full);
+        Assert.True(Pass(always).Full);
         foreach (int bad in new[] { 0, 101 })
             Assert.Throws<InvalidDataException>((Config with { Replication = Config.Replication! with { FullVerifyEveryHandoffs = bad } }).Validate);
         foreach (int bad in new[] { 0, 31 })
@@ -154,12 +158,24 @@ public sealed class IncrementalVerificationTests : IDisposable
     public void IdleEvidenceIsConsumedByFinishWithoutDeferringTheNextFullVerification()
     {
         Media("one.mp4");
-        var config = Config with { Replication = new(null, null, []) };
+        var config = Config with { Replication = new(null, null, []) { FullVerifyEveryHandoffs = 1, FullVerifyEveryDays = 7 } };
         Assert.True(Pass(config, idle: true).Full);
         Assert.Empty(Pass(config, idle: true).Bytes);
         Assert.Empty(Pass(config).Bytes); // Finish checks destination sizes instead of reading every byte again.
         Assert.True(Pass(config, idle: true).Full); // Next session still respects always-full policy.
         Assert.True(Pass(config, now: _now.AddDays(7), idle: true).Full);
+    }
+
+    [Fact]
+    public void UnsetVerificationCadenceStaysUnsetWhenTheConfigurationIsSaved()
+    {
+        var replication = new ReplicationConfig(null, null, []);
+        string saved = System.Text.Encoding.UTF8.GetString(Json.Serialize(replication));
+        Assert.DoesNotContain("fullVerify", saved, StringComparison.Ordinal);
+        var explicitOne = Json.Deserialize<ReplicationConfig>(Json.Serialize(replication with { FullVerifyEveryHandoffs = 1 }), "test");
+        Assert.Equal(1, explicitOne.FullVerifyEveryHandoffs);
+        Assert.Equal(ReplicationConfig.DefaultFullVerifyEveryDays, explicitOne.FullVerifyEveryDays);
+        Assert.Contains("\"fullVerifyEveryHandoffs\": 1", System.Text.Encoding.UTF8.GetString(Json.Serialize(explicitOne)), StringComparison.Ordinal);
     }
 
     public void Dispose() => _fixture.Dispose();
