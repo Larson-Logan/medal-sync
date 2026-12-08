@@ -1,4 +1,5 @@
 using MedalSync.Coordination;
+using MedalSync.Library;
 using MedalSync.Storage;
 
 namespace MedalSync.Session;
@@ -59,7 +60,8 @@ internal sealed partial class SessionCoordinator
         {
             RequireIdle();
             var versions = compatibility?.RequirePublish() ?? options.Medal;
-            var snapshot = library.Read();
+            var start = store.Generations.Read(journal!.CommittedGeneration);
+            var snapshot = ReadShared(start.Snapshot);
             // The mount's write-back must finish before the persistent copy is used as source.
             var drain = mount.Drain();
             if (drain.State != DrainState.Drained)
@@ -78,7 +80,6 @@ internal sealed partial class SessionCoordinator
             RequireIdle();
             var checker = idleAssets?.Invoke(RequireIdle) ?? assets;
             checker.RequireServer();
-            var start = store.Generations.Read(journal!.CommittedGeneration);
             // The background worker cannot approve suspect removals or cleared media paths.
             if (LostEntries(start.Snapshot, snapshot, checker).Count > 0)
             {
@@ -88,26 +89,28 @@ internal sealed partial class SessionCoordinator
             var onServer = checker.OnServer(snapshot);
             if (onServer.Blocking.Any()) throw new IOException("Primary storage has not verified all clips yet.");
             RequireIdle();
-            if (library.Read().Digest() != snapshot.Digest() || store.ReadJournal() != journal
+            if (ReadShared(start.Snapshot).Digest() != snapshot.Digest() || store.ReadJournal() != journal
                 || (compatibility?.RequirePublish() ?? options.Medal) != versions) throw new OperationCanceledException();
             if (start.Manifest.SnapshotDigest != snapshot.Digest())
             {
                 store.RefreshGenerationNumbers(RequireIdle);
                 RequireIdle();
-                if (store.ReadJournal() != journal || library.Read().Digest() != snapshot.Digest())
+                if (store.ReadJournal() != journal || ReadShared(start.Snapshot).Digest() != snapshot.Digest())
                     throw new OperationCanceledException();
                 long generation = PrepareGeneration(journal, session, snapshot, onServer, versions);
                 RequireIdle();
                 journal = store.Update(current =>
                 {
                     RequireIdle();
-                    if (current != journal || library.Read().Digest() != snapshot.Digest()) throw new OperationCanceledException();
+                    if (current != journal || ReadShared(start.Snapshot).Digest() != snapshot.Digest()) throw new OperationCanceledException();
                     return Ownership.CommitCheckpoint(current, Me, session, generation, clock.Now);
                 }, options.LockTimeout, RequireIdle);
             }
             RequireIdle();
-            if (library.Read().Digest() != snapshot.Digest()) throw new OperationCanceledException();
-            _idleDigest = snapshot.Digest();
+            var final = library.Read();
+            if (MedalSchema.Lift(final, start.Snapshot).Digest() != snapshot.Digest()) throw new OperationCanceledException();
+            // Compared with the raw local library at the next poll.
+            _idleDigest = final.Digest();
             _idleSynced = true;
             _idleStatus = "Finished clips and library changes are synced.";
         }

@@ -39,7 +39,7 @@ internal static class MissingMediaAudit
 
     public static MediaAudit Compare(LibrarySnapshot checkpoint, LibrarySnapshot current)
     {
-        checkpoint = MedalSchema.UpgradeSnapshot(checkpoint, current.SchemaVersion, current.SchemaFingerprint);
+        checkpoint = MedalSchema.ConvertSnapshot(checkpoint, current.SchemaVersion, current.SchemaFingerprint);
         RequireComparable(checkpoint, current);
         var before = Rows(checkpoint);
         var after = Rows(current);
@@ -100,7 +100,7 @@ internal static class MissingMediaAudit
     public static LibrarySnapshot ProposeRepair(LibrarySnapshot checkpoint, LibrarySnapshot current, Func<string, bool> fileExists,
         out IReadOnlyList<MediaChange> repaired)
     {
-        checkpoint = MedalSchema.UpgradeSnapshot(checkpoint, current.SchemaVersion, current.SchemaFingerprint);
+        checkpoint = MedalSchema.ConvertSnapshot(checkpoint, current.SchemaVersion, current.SchemaFingerprint);
         var audit = Compare(checkpoint, current);
         var table = current.Table("contents");
         int metadata = table.ColumnIndex("metadata");

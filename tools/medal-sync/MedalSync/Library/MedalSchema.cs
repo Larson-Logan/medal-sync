@@ -35,23 +35,108 @@ internal static partial class MedalSchema
     /// </summary>
     public static IReadOnlyList<string> SupportedFingerprints { get; } = [Version4Fingerprint, Version5Fingerprint];
 
-    public static bool IsSupported(long version, string fingerprint) =>
-        (version, fingerprint) is (4, Version4Fingerprint) or (5, Version5Fingerprint);
+    public static bool IsSupported(long version, string fingerprint) => Rank(version, fingerprint) >= 0;
 
-    /// <summary>Medal's v4 to v5 migration adds a single nullable column with no default.</summary>
-    public static LibrarySnapshot UpgradeSnapshot(LibrarySnapshot snapshot, long targetVersion, string targetFingerprint)
+    /// <summary>
+    /// A reviewed Medal migration that only appends nullable <c>contents</c> columns with no default.
+    /// Such a step is reversible for a PC whose Medal is still one step behind: it stores the rows
+    /// without those columns and publishes them back from the shared generation (<see cref="Lift"/>).
+    /// A Medal migration of any other shape needs its own reviewed adapter.
+    /// </summary>
+    private sealed record AddedColumns(long Version, string Fingerprint, IReadOnlyList<string> Columns);
+
+    /// <summary>Supported schemas, oldest first. Each entry after the first lists the columns it appends.</summary>
+    private static readonly IReadOnlyList<AddedColumns> Schemas =
+    [
+        new(4, Version4Fingerprint, []),
+        new(5, Version5Fingerprint, [StoryboardPath]),
+    ];
+
+    private static int Rank(long version, string fingerprint)
     {
-        if ((snapshot.SchemaVersion, snapshot.SchemaFingerprint, targetVersion, targetFingerprint)
-            is not (4, Version4Fingerprint, 5, Version5Fingerprint)) return snapshot;
+        for (int i = 0; i < Schemas.Count; i++)
+        {
+            if (Schemas[i].Version == version && Schemas[i].Fingerprint == fingerprint) return i;
+        }
+        return -1;
+    }
+
+    /// <summary>
+    /// Fits a snapshot to another supported schema, for a local database that has that schema.
+    /// Upgrading appends Medal's new columns as null, as Medal's own migration does. Downgrading
+    /// drops them; the shared generation keeps their values and <see cref="Lift"/> puts them back
+    /// when this PC publishes. Anything unsupported is returned unchanged for the caller to refuse.
+    /// </summary>
+    public static LibrarySnapshot ConvertSnapshot(LibrarySnapshot snapshot, long targetVersion, string targetFingerprint)
+    {
+        int from = Rank(snapshot.SchemaVersion, snapshot.SchemaFingerprint);
+        int to = Rank(targetVersion, targetFingerprint);
+        if (from < 0 || to < 0 || from == to) return snapshot;
 
         var contents = snapshot.Table("contents");
-        var upgraded = contents with
+        TableSnapshot converted;
+        if (to > from)
         {
-            Columns = [.. contents.Columns, StoryboardPath],
-            Rows = contents.Rows.Select(row => (IReadOnlyList<Cell?>)[.. row, null]).ToArray(),
-        };
+            var added = Schemas.Skip(from + 1).Take(to - from).SelectMany(s => s.Columns).ToArray();
+            converted = contents with
+            {
+                Columns = [.. contents.Columns, .. added],
+                Rows = contents.Rows.Select(row => (IReadOnlyList<Cell?>)[.. row, .. new Cell?[added.Length]]).ToArray(),
+            };
+        }
+        else
+        {
+            int dropped = Schemas.Skip(to + 1).Take(from - to).Sum(s => s.Columns.Count);
+            converted = contents with
+            {
+                Columns = contents.Columns.SkipLast(dropped).ToArray(),
+                Rows = contents.Rows.Select(row => (IReadOnlyList<Cell?>)row.SkipLast(dropped).ToArray()).ToArray(),
+            };
+        }
         return LibrarySnapshot.Create(snapshot.AccountId, targetVersion, targetFingerprint,
-            [upgraded, snapshot.Table("deleted_contents"), snapshot.Table("content_counts")]);
+            [converted, snapshot.Table("deleted_contents"), snapshot.Table("content_counts")]);
+    }
+
+    /// <summary>
+    /// The local library as the shared library of <paramref name="basis"/> holds it. Medal updates
+    /// reach PCs on different days, so a PC can be a schema behind the generation it started from.
+    /// It cannot store the columns a later Medal appended, so each row it kept carries the values
+    /// <paramref name="basis"/> had for that clip (by <c>local_content_id</c>). A local column that
+    /// is entirely null was never filled on this PC (Medal has only just migrated) and is treated
+    /// the same way. Nothing is lost when a lagging PC publishes, and an unchanged library lifts
+    /// to exactly <paramref name="basis"/>. A local schema newer than the basis is returned as is.
+    /// </summary>
+    public static LibrarySnapshot Lift(LibrarySnapshot local, LibrarySnapshot basis)
+    {
+        int localRank = Rank(local.SchemaVersion, local.SchemaFingerprint);
+        int basisRank = Rank(basis.SchemaVersion, basis.SchemaFingerprint);
+        if (localRank < 0 || basisRank < 0 || localRank > basisRank || local.AccountId != basis.AccountId) return local;
+
+        var lifted = ConvertSnapshot(local, basis.SchemaVersion, basis.SchemaFingerprint);
+        var contents = lifted.Table("contents");
+        var source = basis.Table("contents");
+        var carried = Schemas.Skip(1).Take(basisRank).SelectMany(s => s.Columns)
+            .Select(column => (Index: contents.ColumnIndex(column), Source: source.ColumnIndex(column)))
+            .Where(c => contents.Rows.All(row => row[c.Index] is null)
+                && source.Rows.Any(row => row[c.Source] is not null))
+            .ToArray();
+        if (carried.Length == 0) return lifted;
+
+        string key = NaturalKey("contents");
+        int id = contents.ColumnIndex(key);
+        int sourceId = source.ColumnIndex(key);
+        var previous = source.Rows
+            .Where(row => TableSnapshot.Text(row[sourceId]) is not null)
+            .ToDictionary(row => TableSnapshot.Text(row[sourceId])!, StringComparer.Ordinal);
+        var rows = contents.Rows.Select(row =>
+        {
+            if (TableSnapshot.Text(row[id]) is not { } clip || !previous.TryGetValue(clip, out var before)) return row;
+            var copy = row.ToArray();
+            foreach (var (index, from) in carried) copy[index] = before[from];
+            return (IReadOnlyList<Cell?>)copy;
+        }).ToArray();
+        return LibrarySnapshot.Create(lifted.AccountId, lifted.SchemaVersion, lifted.SchemaFingerprint,
+            [contents with { Rows = rows }, lifted.Table("deleted_contents"), lifted.Table("content_counts")]);
     }
 
     /// <summary>Proves an upgraded local library still matches older history when all new cells are null.</summary>

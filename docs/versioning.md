@@ -155,8 +155,14 @@ schema is a minor release; dropping one is a major release.
 
 Each generation records the schema it was read from. A schema 5 PC can restore
 a schema 4 generation or audit an interrupted session against it. Older rows
-start with an empty `storyboard_path`. Once a schema 5 generation is committed,
-other PCs need schema 5 to restore it. `history diff` refuses to
+start with an empty `storyboard_path`. Medal updates arrive on different days on
+different PCs, so a PC whose Medal still uses schema 4 can also start from a
+schema 5 generation. It restores the rows without `storyboard_path`, and when it
+publishes, each clip it kept carries the storyboard path the shared generation
+had, so the next generation is still schema 5 and nothing is lost. The same
+applies once Medal migrates that PC, while its new column is still entirely
+empty. Only a Medal migration that appends nullable columns gets this two-way
+conversion; any other schema change still needs a reviewed adapter. `history diff` refuses to
 compare generations from different schemas. Enrollment allows PCs to run
 different Medal app and recorder versions only when their supported schemas match exactly; see
 [requirements and limits](getting-started.md#requirements-and-limits) and

@@ -501,6 +501,8 @@ internal sealed partial class SessionCoordinator
         var local = library.Read();
         string digest = local.Digest();
         if (digest == target.Manifest.SnapshotDigest || library.MatchesLocalProjection(target.Snapshot)) return;
+        // A PC whose Medal is a schema behind (or has only just migrated) holds the target without its newest columns.
+        if (MedalSchema.Lift(local, target.Snapshot).Digest() == target.Manifest.SnapshotDigest) return;
         if (local.RowCount("contents") == 0 && local.RowCount("deleted_contents") == 0) return;
         string? previousDigest = MedalSchema.PreviousSnapshotDigest(local);
         if (previousDigest == target.Manifest.SnapshotDigest) return;

@@ -115,6 +115,80 @@ public sealed partial class SessionTests
         Assert.Equal(published.Snapshot.Digest(), LibraryDatabase.ReadSnapshot(second.Database, MedalFixture.AccountId).Digest());
     }
 
+    /// <summary>Medal's staged rollout updated one PC first: gen 1 is schema 5, the other PC's Medal still uses schema 4.</summary>
+    private (Pc Lagging, LibrarySnapshot Published, string Storyboard) PublishSchema5WhileOtherPcLags()
+    {
+        var pc = Computer(FirstPc, "first");
+        AssertStarted(pc.Coordinator.Launch());
+        string session = _store.ReadJournal().SessionId!;
+        MedalFixture.UpgradeToSchema5(pc.Database);
+        const string storyboard = @"M:\Clips\Thumbnails\one-storyboard.jpg";
+        using (var db = MedalFixture.Open(pc.Database))
+            MedalFixture.Execute(db, "UPDATE contents SET storyboard_path = $path", ("$path", storyboard));
+        _assets.OnServerFiles.Add(storyboard);
+        pc.Medal.Running = false;
+        Assert.Equal(FinishStatus.Published, pc.Coordinator.Finish(session).Status);
+        var published = _store.Generations.Read(1).Snapshot;
+        Assert.Equal(5, published.SchemaVersion);
+
+        var lagging = Computer(SecondPc, "second");
+        LibraryRestorer.Restore(lagging.Database, _store.Generations.Read(0).Snapshot,
+            new(MedalFixture.AccountId, _fixture.PathFor("backups")), _clock.Now);
+        return (lagging, published, storyboard);
+    }
+
+    [Fact]
+    public void Schema4PcStartsFromSchema5GenerationAndPublishesItUnchanged()
+    {
+        var (lagging, published, _) = PublishSchema5WhileOtherPcLags();
+
+        AssertStarted(lagging.Coordinator.Launch());
+        var local = LibraryDatabase.ReadSnapshot(lagging.Database, MedalFixture.AccountId);
+        Assert.Equal(4, local.SchemaVersion);
+        Assert.Equal(published.Digest(), MedalSchema.Lift(local, published).Digest());
+
+        lagging.Medal.Running = false;
+        var outcome = lagging.Coordinator.Finish(_store.ReadJournal().SessionId!);
+        Assert.Equal(FinishStatus.Unchanged, outcome.Status);
+        Assert.Equal(1, _store.ReadJournal().CommittedGeneration);
+    }
+
+    [Fact]
+    public void Schema4PcKeepsSchema5ColumnsWhenItPublishesChanges()
+    {
+        var (lagging, published, storyboard) = PublishSchema5WhileOtherPcLags();
+        AssertStarted(lagging.Coordinator.Launch());
+        const string video = @"M:\Clips\Clips\two.mp4";
+        MedalFixture.AddContent(lagging.Database, "clip-2", video: video);
+        _assets.OnServerFiles.Add(video);
+        lagging.Medal.Running = false;
+
+        Assert.Equal(FinishStatus.Published, lagging.Coordinator.Finish(_store.ReadJournal().SessionId!).Status);
+        var next = _store.Generations.Read(2).Snapshot;
+        Assert.Equal(published.SchemaVersion, next.SchemaVersion);
+        Assert.Equal(published.SchemaFingerprint, next.SchemaFingerprint);
+        var contents = next.Table("contents");
+        int id = contents.ColumnIndex("local_content_id");
+        int board = contents.ColumnIndex(MedalSchema.StoryboardPath);
+        Assert.Equal(published.RowCount("contents") + 1, next.RowCount("contents"));
+        foreach (var row in contents.Rows)
+            Assert.Equal(TableSnapshot.Text(row[id]) == "clip-2" ? null : storyboard, TableSnapshot.Text(row[board]));
+    }
+
+    [Fact]
+    public void LaggingPcRecognizesSchema5HistoryAfterItsMedalMigrates()
+    {
+        var (lagging, published, _) = PublishSchema5WhileOtherPcLags();
+        AssertStarted(lagging.Coordinator.Launch());
+        lagging.Medal.Running = false;
+        Assert.Equal(FinishStatus.Unchanged, lagging.Coordinator.Finish(_store.ReadJournal().SessionId!).Status);
+
+        // Medal's own migration appends the column with every value null.
+        MedalFixture.UpgradeToSchema5(lagging.Database);
+        AssertStarted(lagging.Coordinator.Launch());
+        Assert.Equal(published.Digest(), LibraryDatabase.ReadSnapshot(lagging.Database, MedalFixture.AccountId).Digest());
+    }
+
     [Fact]
     public void Schema5LaunchRecognizesAnAlreadyMigratedSchema4Library()
     {

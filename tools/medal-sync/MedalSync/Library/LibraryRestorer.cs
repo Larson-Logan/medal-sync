@@ -40,11 +40,11 @@ internal static class LibraryRestorer
         RequireNoOtherUsers(connection);
         var schema = MedalSchema.Read(connection);
         MedalSchema.RequireSupported(schema, databasePath);
-        snapshot = MedalSchema.UpgradeSnapshot(snapshot, schema.UserVersion, schema.Fingerprint);
+        snapshot = MedalSchema.ConvertSnapshot(snapshot, schema.UserVersion, schema.Fingerprint);
         if (schema.Fingerprint != snapshot.SchemaFingerprint || schema.UserVersion != snapshot.SchemaVersion)
         {
             throw new IncompatibleLibraryException(
-                "The snapshot was taken from a different Medal schema than this PC's. Update Medal on both PCs to the same version first. Nothing was changed.");
+                "The snapshot was taken from a Medal schema this Medal Sync build cannot convert to this PC's. Check for a Medal Sync update. Nothing was changed.");
         }
         RequireCompatibleSnapshot(snapshot, schema);
 
