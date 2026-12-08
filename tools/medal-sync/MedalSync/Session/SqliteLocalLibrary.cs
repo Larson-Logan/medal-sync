@@ -50,9 +50,11 @@ internal sealed class SqliteLocalLibrary(string databasePath, string accountId, 
         if (directCapture is not null && CaptureFolder() is { } original
             && !WindowsPath.Parse(original).Equals(directCapture))
             recordingFolderChange = new CaptureChange(original, directCapture.Display);
+        var dropped = DroppedBy(snapshot);
         var result = LibraryRestorer.Restore(databasePath, Rebase(snapshot, sharedCapture, directCapture),
             new RestoreOptions(AccountId, backupDirectory, AllowEmptyReplacement: allowEmptyReplacement, KeepBackup: keepBackup,
                 RecordingFolderChange: recordingFolderChange), clock.Now);
+        RecordDropped(dropped);
         if (cloudCaptureFolder is not null && CaptureFolder() is { } current
             && !WindowsPath.Parse(current).Equals(WindowsPath.Parse(cloudCaptureFolder)))
         {
@@ -65,6 +67,46 @@ internal sealed class SqliteLocalLibrary(string databasePath, string accountId, 
         }
         return result;
     }
+
+    /// <summary>
+    /// Kept with this PC's library backups, never in Medal's folder. Written after every session restore,
+    /// so it always describes the rows Medal Sync last put in the database.
+    /// </summary>
+    private string DroppedPath => Path.Combine(backupDirectory, $"dropped-columns-{AccountId}.json");
+
+    public IReadOnlyCollection<string> DroppedColumns()
+    {
+        if (!File.Exists(DroppedPath)) return [];
+        try
+        {
+            return Json.ReadFile<DroppedColumnsFile>(DroppedPath, "Dropped library columns") is { Format: 1, Columns: { } columns }
+                ? columns : [];
+        }
+        catch (InvalidDataException)
+        {
+            return []; // Lift then falls back to inferring the dropped columns from the data.
+        }
+    }
+
+    private IReadOnlyList<string> DroppedBy(LibrarySnapshot snapshot)
+    {
+        using var connection = LibraryDatabase.OpenReadOnly(databasePath);
+        var schema = MedalSchema.Read(connection);
+        return MedalSchema.DroppedColumns(snapshot, schema.UserVersion, schema.Fingerprint);
+    }
+
+    private void RecordDropped(IReadOnlyList<string> dropped)
+    {
+        if (dropped.Count == 0)
+        {
+            if (File.Exists(DroppedPath)) File.Delete(DroppedPath);
+            return;
+        }
+        Directory.CreateDirectory(backupDirectory);
+        AtomicFile.Replace(DroppedPath, Json.Serialize(new DroppedColumnsFile(1, dropped)));
+    }
+
+    private sealed record DroppedColumnsFile(int Format, IReadOnlyList<string> Columns);
 
     private static LibrarySnapshot Rebase(LibrarySnapshot snapshot, WindowsPath? from, WindowsPath? to)
     {

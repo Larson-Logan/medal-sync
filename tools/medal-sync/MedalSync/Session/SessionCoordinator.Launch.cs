@@ -502,7 +502,7 @@ internal sealed partial class SessionCoordinator
         string digest = local.Digest();
         if (digest == target.Manifest.SnapshotDigest || library.MatchesLocalProjection(target.Snapshot)) return;
         // A PC whose Medal is a schema behind (or has only just migrated) holds the target without its newest columns.
-        if (MedalSchema.Lift(local, target.Snapshot).Digest() == target.Manifest.SnapshotDigest) return;
+        if (MedalSchema.Lift(local, target.Snapshot, library.DroppedColumns()).Digest() == target.Manifest.SnapshotDigest) return;
         if (local.RowCount("contents") == 0 && local.RowCount("deleted_contents") == 0) return;
         string? previousDigest = MedalSchema.PreviousSnapshotDigest(local);
         if (previousDigest == target.Manifest.SnapshotDigest) return;
@@ -539,7 +539,7 @@ internal sealed partial class SessionCoordinator
     {
         try
         {
-            return MedalSchema.Lift(local, store.Generations.Read(generation).Snapshot).Digest() == digest;
+            return MedalSchema.Lift(local, store.Generations.Read(generation).Snapshot, library.DroppedColumns()).Digest() == digest;
         }
         catch (InvalidDataException)
         {

@@ -108,7 +108,7 @@ internal sealed partial class SessionCoordinator
             }
             RequireIdle();
             var final = library.Read();
-            if (MedalSchema.Lift(final, start.Snapshot).Digest() != snapshot.Digest()) throw new OperationCanceledException();
+            if (MedalSchema.Lift(final, start.Snapshot, library.DroppedColumns()).Digest() != snapshot.Digest()) throw new OperationCanceledException();
             // Compared with the raw local library at the next poll.
             _idleDigest = final.Digest();
             _idleSynced = true;

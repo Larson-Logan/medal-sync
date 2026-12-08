@@ -124,11 +124,22 @@ internal static partial class MedalSchema
     /// clips. A column counts as dropped on this PC when none of the values <paramref name="basis"/>
     /// has for it survive locally; only its empty cells are then filled from the basis. A PC that
     /// restored the column keeps at least one of those values, so nothing is resurrected for it.
+    /// That inference is only the fallback: <paramref name="dropped"/> names the columns this PC's
+    /// last restore is known to have dropped (<see cref="DroppedColumns"/>). Those stay carried even
+    /// after a checkpoint whose values the new Medal has started to reproduce.
     /// </para>
     /// Nothing is lost when a lagging PC publishes, and an unchanged library lifts to exactly
     /// <paramref name="basis"/>. A local schema newer than the basis is returned as is.
     /// </summary>
-    public static LibrarySnapshot Lift(LibrarySnapshot local, LibrarySnapshot basis)
+    /// <summary>The columns <see cref="ConvertSnapshot"/> drops when it fits <paramref name="snapshot"/> to an older schema.</summary>
+    public static IReadOnlyList<string> DroppedColumns(LibrarySnapshot snapshot, long targetVersion, string targetFingerprint)
+    {
+        int from = Rank(snapshot.SchemaVersion, snapshot.SchemaFingerprint);
+        int to = Rank(targetVersion, targetFingerprint);
+        return from < 0 || to < 0 || to >= from ? [] : Schemas.Skip(to + 1).Take(from - to).SelectMany(s => s.Columns).ToArray();
+    }
+
+    public static LibrarySnapshot Lift(LibrarySnapshot local, LibrarySnapshot basis, IReadOnlyCollection<string>? dropped = null)
     {
         int localRank = Rank(local.SchemaVersion, local.SchemaFingerprint);
         int basisRank = Rank(basis.SchemaVersion, basis.SchemaFingerprint);
@@ -149,7 +160,8 @@ internal static partial class MedalSchema
         var carried = Schemas.Skip(1).Take(basisRank).SelectMany(s => s.Columns)
             .Select(column => (Index: contents.ColumnIndex(column), Source: source.ColumnIndex(column)))
             .Where(c => source.Rows.Any(row => row[c.Source] is not null)
-                && !contents.Rows.Any(row => row[c.Index] is not null && Equals(row[c.Index], Before(row)?[c.Source])))
+                && (dropped?.Contains(contents.Columns[c.Index]) == true
+                    || !contents.Rows.Any(row => row[c.Index] is not null && Equals(row[c.Index], Before(row)?[c.Source]))))
             .ToArray();
         if (carried.Length == 0) return lifted;
 

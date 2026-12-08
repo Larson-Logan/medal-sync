@@ -116,7 +116,8 @@ public sealed partial class SessionTests
     }
 
     /// <summary>Medal's staged rollout updated one PC first: gen 1 is schema 5, the other PC's Medal still uses schema 4.</summary>
-    private (Pc Lagging, LibrarySnapshot Published, string Storyboard, Pc Updated) PublishSchema5WhileOtherPcLags()
+    private (Pc Lagging, LibrarySnapshot Published, string Storyboard, Pc Updated) PublishSchema5WhileOtherPcLags(
+        Func<bool>? laggingIdle = null, Func<LibrarySnapshot, Action, bool>? laggingIdleSync = null)
     {
         var pc = Computer(FirstPc, "first");
         AssertStarted(pc.Coordinator.Launch());
@@ -131,7 +132,7 @@ public sealed partial class SessionTests
         var published = _store.Generations.Read(1).Snapshot;
         Assert.Equal(5, published.SchemaVersion);
 
-        var lagging = Computer(SecondPc, "second");
+        var lagging = Computer(SecondPc, "second", isIdle: laggingIdle, idleSync: laggingIdleSync);
         LibraryRestorer.Restore(lagging.Database, _store.Generations.Read(0).Snapshot,
             new(MedalFixture.AccountId, _fixture.PathFor("backups")), _clock.Now);
         return (lagging, published, storyboard, pc);
@@ -191,6 +192,39 @@ public sealed partial class SessionTests
         lagging.Medal.Running = false;
 
         Assert.Equal(FinishStatus.Published, lagging.Coordinator.Finish(_store.ReadJournal().SessionId!).Status);
+        var contents = _store.Generations.Read(2).Snapshot.Table("contents");
+        int id = contents.ColumnIndex("local_content_id");
+        int column = contents.ColumnIndex(MedalSchema.StoryboardPath);
+        Assert.Equal(published.RowCount("contents") + 1, contents.Rows.Count);
+        foreach (var row in contents.Rows)
+            Assert.Equal(TableSnapshot.Text(row[id]) == "clip-2" ? board : storyboard, TableSnapshot.Text(row[column]));
+    }
+
+    [Fact]
+    public void LaggingPcKeepsStoryboardsAfterAnIdleCheckpointFollowedByFinish()
+    {
+        var (lagging, published, storyboard, _) = PublishSchema5WhileOtherPcLags(
+            laggingIdle: () => true, laggingIdleSync: (_, guard) => { guard(); return true; });
+        string session = lagging.Coordinator.Launch().Session!;
+        MedalFixture.UpgradeToSchema5(lagging.Database);
+        const string video = @"M:\Clips\Clips\two.mp4", board = @"M:\Clips\Thumbnails\two-storyboard.jpg";
+        MedalFixture.AddContent(lagging.Database, "clip-2", video: video);
+        using (var db = MedalFixture.Open(lagging.Database))
+            MedalFixture.Execute(db, "UPDATE contents SET storyboard_path = $path WHERE local_content_id = 'clip-2'", ("$path", board));
+        _assets.OnServerFiles.Add(video);
+        _assets.OnServerFiles.Add(board);
+        long checkpoint = -1;
+        _clock.OnSleep = () =>
+        {
+            checkpoint = _store.ReadJournal().CommittedGeneration;
+            lagging.Medal.Running = false;
+        };
+
+        var result = lagging.Coordinator.Supervise(session, _ => { }, CancellationToken.None);
+
+        // The checkpoint now holds clip-2's storyboard, which also exists locally: only the recorded drop keeps older ones carried.
+        Assert.Equal(2, checkpoint);
+        Assert.Equal(FinishStatus.Unchanged, result.Status);
         var contents = _store.Generations.Read(2).Snapshot.Table("contents");
         int id = contents.ColumnIndex("local_content_id");
         int column = contents.ColumnIndex(MedalSchema.StoryboardPath);

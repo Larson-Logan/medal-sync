@@ -185,7 +185,7 @@ internal sealed partial class SessionCoordinator
     /// The local library in the schema of the generation this session started from, so a PC whose
     /// Medal is a schema behind publishes every column the shared library already has.
     /// </summary>
-    private LibrarySnapshot ReadShared(LibrarySnapshot start) => MedalSchema.Lift(library.Read(), start);
+    private LibrarySnapshot ReadShared(LibrarySnapshot start) => MedalSchema.Lift(library.Read(), start, library.DroppedColumns());
 
     /// <summary>
     /// Medal opened again (Start menu, a medal:// link, its updater) before the
