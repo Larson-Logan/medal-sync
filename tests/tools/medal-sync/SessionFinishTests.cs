@@ -116,7 +116,7 @@ public sealed partial class SessionTests
     }
 
     /// <summary>Medal's staged rollout updated one PC first: gen 1 is schema 5, the other PC's Medal still uses schema 4.</summary>
-    private (Pc Lagging, LibrarySnapshot Published, string Storyboard) PublishSchema5WhileOtherPcLags()
+    private (Pc Lagging, LibrarySnapshot Published, string Storyboard, Pc Updated) PublishSchema5WhileOtherPcLags()
     {
         var pc = Computer(FirstPc, "first");
         AssertStarted(pc.Coordinator.Launch());
@@ -134,13 +134,13 @@ public sealed partial class SessionTests
         var lagging = Computer(SecondPc, "second");
         LibraryRestorer.Restore(lagging.Database, _store.Generations.Read(0).Snapshot,
             new(MedalFixture.AccountId, _fixture.PathFor("backups")), _clock.Now);
-        return (lagging, published, storyboard);
+        return (lagging, published, storyboard, pc);
     }
 
     [Fact]
     public void Schema4PcStartsFromSchema5GenerationAndPublishesItUnchanged()
     {
-        var (lagging, published, _) = PublishSchema5WhileOtherPcLags();
+        var (lagging, published, _, _) = PublishSchema5WhileOtherPcLags();
 
         AssertStarted(lagging.Coordinator.Launch());
         var local = LibraryDatabase.ReadSnapshot(lagging.Database, MedalFixture.AccountId);
@@ -156,7 +156,7 @@ public sealed partial class SessionTests
     [Fact]
     public void Schema4PcKeepsSchema5ColumnsWhenItPublishesChanges()
     {
-        var (lagging, published, storyboard) = PublishSchema5WhileOtherPcLags();
+        var (lagging, published, storyboard, _) = PublishSchema5WhileOtherPcLags();
         AssertStarted(lagging.Coordinator.Launch());
         const string video = @"M:\Clips\Clips\two.mp4";
         MedalFixture.AddContent(lagging.Database, "clip-2", video: video);
@@ -176,9 +176,36 @@ public sealed partial class SessionTests
     }
 
     [Fact]
+    public void LaggingPcRecognizesItsOwnLiftedGenerationAfterTheOtherPcPublishes()
+    {
+        var (lagging, _, _, updated) = PublishSchema5WhileOtherPcLags();
+        AssertStarted(lagging.Coordinator.Launch());
+        const string second = @"M:\Clips\Clips\two.mp4";
+        MedalFixture.AddContent(lagging.Database, "clip-2", video: second);
+        _assets.OnServerFiles.Add(second);
+        lagging.Medal.Running = false;
+        Assert.Equal(FinishStatus.Published, lagging.Coordinator.Finish(_store.ReadJournal().SessionId!).Status);
+
+        AssertStarted(updated.Coordinator.Launch());
+        const string third = @"M:\Clips\Clips\three.mp4";
+        MedalFixture.AddContent(updated.Database, "clip-3", video: third);
+        _assets.OnServerFiles.Add(third);
+        updated.Medal.Running = false;
+        Assert.Equal(FinishStatus.Published, updated.Coordinator.Finish(_store.ReadJournal().SessionId!).Status);
+        Assert.Equal(3, _store.ReadJournal().CommittedGeneration);
+
+        // The lagging PC still holds generation 2 in schema 4; only its lifted form is in the history.
+        AssertStarted(lagging.Coordinator.Launch());
+        var local = LibraryDatabase.ReadSnapshot(lagging.Database, MedalFixture.AccountId);
+        Assert.Equal(4, local.SchemaVersion);
+        var ids = local.Table("contents").Rows.Select(r => TableSnapshot.Text(r[local.Table("contents").ColumnIndex("local_content_id")]));
+        Assert.Contains("clip-3", ids);
+    }
+
+    [Fact]
     public void LaggingPcRecognizesSchema5HistoryAfterItsMedalMigrates()
     {
-        var (lagging, published, _) = PublishSchema5WhileOtherPcLags();
+        var (lagging, published, _, _) = PublishSchema5WhileOtherPcLags();
         AssertStarted(lagging.Coordinator.Launch());
         lagging.Medal.Running = false;
         Assert.Equal(FinishStatus.Unchanged, lagging.Coordinator.Finish(_store.ReadJournal().SessionId!).Status);

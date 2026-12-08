@@ -525,12 +525,26 @@ internal sealed partial class SessionCoordinator
                 continue;
             }
             if (manifest.SnapshotDigest == digest || manifest.SnapshotDigest == previousDigest) return;
+            // Generations this PC published while its Medal was a schema behind were lifted from its library.
+            if (MedalSchema.CanLift(local, manifest.SchemaVersion, manifest.SchemaFingerprint) && LiftsTo(local, number, manifest.SnapshotDigest)) return;
         }
         throw new UnsafeOperationException(
             "This PC's Medal library has changes that were never shared, usually because Medal was opened without medal-sync. "
             + (pruned ? "Older shared generations were removed by retention, so a library that matches one of them can no longer be recognized. " : "")
             + "Nothing was changed. Keep a copy with 'medal-sync snapshot export --out FILE', then run "
             + "'medal-sync launch --replace-local-library' to replace it with the shared library (a backup is kept until you remove it).");
+    }
+
+    private bool LiftsTo(LibrarySnapshot local, long generation, string digest)
+    {
+        try
+        {
+            return MedalSchema.Lift(local, store.Generations.Read(generation).Snapshot).Digest() == digest;
+        }
+        catch (InvalidDataException)
+        {
+            return false; // An unreadable payload proves nothing; the manifest-only checks above still apply.
+        }
     }
 
     private void RequireCaptureFolder()

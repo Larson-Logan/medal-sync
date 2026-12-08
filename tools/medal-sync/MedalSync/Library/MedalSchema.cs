@@ -98,6 +98,22 @@ internal static partial class MedalSchema
     }
 
     /// <summary>
+    /// Whether <see cref="Lift"/> against a basis of that schema could change <paramref name="local"/>:
+    /// the basis is newer, or the local library has an appended column it never filled. Lets callers
+    /// skip loading a generation's rows when only its manifest is needed.
+    /// </summary>
+    public static bool CanLift(LibrarySnapshot local, long basisVersion, string basisFingerprint)
+    {
+        int localRank = Rank(local.SchemaVersion, local.SchemaFingerprint);
+        int basisRank = Rank(basisVersion, basisFingerprint);
+        if (localRank < 0 || basisRank < 0 || localRank > basisRank) return false;
+        if (localRank < basisRank) return true;
+        var contents = local.Table("contents");
+        return Schemas.Skip(1).Take(localRank).SelectMany(s => s.Columns)
+            .Any(column => contents.Rows.All(row => row[contents.ColumnIndex(column)] is null));
+    }
+
+    /// <summary>
     /// The local library as the shared library of <paramref name="basis"/> holds it. Medal updates
     /// reach PCs on different days, so a PC can be a schema behind the generation it started from.
     /// It cannot store the columns a later Medal appended, so each row it kept carries the values
