@@ -315,6 +315,21 @@ begin
 #endif
 end;
 
+// Where the readiness checker, running as the original user, writes its result. An elevated setup's temporary
+// folder is Inno's protected temporary directory: the current user may only read and execute there (full control is
+// limited to Administrators and SYSTEM), so the non-elevated install checker could start but not create its report,
+// and every all-users upgrade started from a standard desktop was refused. The user's own temporary folder accepts the
+// report; the name reuses the temporary folder's random suffix so it cannot collide. Setup only reads this text back
+// and deletes it; it runs nothing from there.
+function ReadyReportPath(): String;
+begin
+  if IsAdmin then
+    Result := AddBackslash(GetTempDir()) + 'medal-sync-' + ExtractFileName(RemoveBackslashUnlessRoot(ExpandConstant('{tmp}'))) + '-ready-'
+  else
+    Result := ExpandConstant('{tmp}\medal-sync-ready-');
+  Result := Result + IntToStr(CheckNumber) + '.txt';
+end;
+
 function CheckReady(ForUninstall: Boolean): String;
 var
   Executable, ReportPath, Params: String;
@@ -324,7 +339,7 @@ var
 begin
   Result := '';
   Inc(CheckNumber);
-  ReportPath := ExpandConstant('{tmp}\medal-sync-ready-') + IntToStr(CheckNumber) + '.txt';
+  ReportPath := ReadyReportPath();
   Params := 'setup check --out "' + ReportPath + '"';
 #ifdef IsolatedTestId
   Params := Params + ' --state-root "{#IsolatedTestRoot}"';
@@ -346,10 +361,12 @@ begin
     Started := ExecAsOriginalUser(Executable, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
   if (not Started) or (ResultCode <> 0) then begin
+    Log(Format('Readiness check failed: started %d, exit code %d.', [Ord(Started), ResultCode]));
     if LoadStringFromFile(ReportPath, Report) then Result := Utf8Decode(Report);
     if Result = '' then
       Result := 'Cannot verify that Medal Sync is Ready. Cancel setup, quit Medal normally and finish any pending session, then run setup again.';
   end;
+  DeleteFile(ReportPath);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
