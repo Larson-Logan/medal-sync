@@ -303,6 +303,11 @@ to SMB, verifies it byte for byte, and checks server assets before releasing
 ownership. Completed-session cleanup removes only the VFS cache; the local
 collection stays. Initial hydration can take time for a large library.
 
+Medal must record to the drive, not to the local collection behind it. If
+Medal was opened without Medal Sync and left recording into the collection,
+launch backs up the Medal database and points Medal's clip folder back at the
+drive, as in cloud mode. No other device setting changes.
+
 The SMB journal must be reachable to acquire ownership. This is not an
 offline multi-writer mode. A server outage during recording leaves local
 work in place; recovery and handoff wait for the server to return.

@@ -6,8 +6,12 @@ using Microsoft.Data.Sqlite;
 namespace MedalSync.Session;
 
 /// <summary>The local Medal database, read and restored through the library adapter.</summary>
+/// <param name="captureFolder">
+/// The clip-drive folder Medal must record into. A restore points Medal's clip folder setting back at it, with a
+/// verified backup, when Medal was left recording somewhere else (for example the local copy behind the drive).
+/// </param>
 internal sealed class SqliteLocalLibrary(string databasePath, string accountId, string backupDirectory, IClock clock,
-    string? cloudCaptureFolder = null, WindowsPath? sharedCapture = null, WindowsPath? directCapture = null) : ILocalLibrary
+    string? captureFolder = null, WindowsPath? sharedCapture = null, WindowsPath? directCapture = null) : ILocalLibrary
 {
     public string AccountId { get; } = accountId;
 
@@ -55,15 +59,15 @@ internal sealed class SqliteLocalLibrary(string databasePath, string accountId, 
             new RestoreOptions(AccountId, backupDirectory, AllowEmptyReplacement: allowEmptyReplacement, KeepBackup: keepBackup,
                 RecordingFolderChange: recordingFolderChange), clock.Now);
         RecordDropped(dropped);
-        if (cloudCaptureFolder is not null && CaptureFolder() is { } current
-            && !WindowsPath.Parse(current).Equals(WindowsPath.Parse(cloudCaptureFolder)))
+        if (captureFolder is not null && CaptureFolder() is { } current
+            && !WindowsPath.Parse(current).Equals(WindowsPath.Parse(captureFolder)))
         {
             if (!result.Changed)
             {
                 using var connection = LibraryDatabase.OpenReadOnly(databasePath);
                 DatabaseBackup.Create(connection, backupDirectory, AccountId, clock.Now);
             }
-            CaptureFolderSetting.Change(databasePath, current, cloudCaptureFolder);
+            CaptureFolderSetting.Change(databasePath, current, captureFolder);
         }
         return result;
     }

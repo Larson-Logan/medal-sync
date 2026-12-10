@@ -218,6 +218,7 @@
     "tools/medal-sync/MedalSync/Cli/SignInCommands.cs": ["unit", "desktop", "storage"],
     "tools/medal-sync/MedalSync/Cli/StartupCommands.cs": ["unit", "desktop", "storage"],
     "tools/medal-sync/MedalSync/Cli/StorageMigrationCommands.cs": ["unit", "desktop", "storage"],
+    "tools/medal-sync/MedalSync/Config/ConfigFile.cs": ["unit", "desktop", "storage"],
     "tools/medal-sync/MedalSync/Config/ConfigurationReview.cs": ["unit", "desktop", "storage"],
     "tools/medal-sync/MedalSync/Config/DeviceNameAdvice.cs": ["unit", "desktop", "storage"],
     "tools/medal-sync/MedalSync/Config/LibrarySetupPending.cs": ["unit", "desktop", "storage"],

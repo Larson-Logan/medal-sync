@@ -132,6 +132,14 @@ internal sealed record MedalSyncConfig(
     public bool ClipDriveExists() => !RecordsDirectly && Directory.Exists(DriveRoot.Display);
 
     /// <summary>
+    /// The clip-drive folder a session restore points Medal's clip folder setting back at, in every storage mode.
+    /// Medal can be left recording elsewhere, for example into the local copy behind the drive after it was opened
+    /// without Medal Sync. Null when Medal records directly, which relocates the library paths instead.
+    /// A method, not a property, so the serialized configuration (bound into verification receipts) is unchanged.
+    /// </summary>
+    public string? RestoredCaptureFolder() => RecordsDirectly ? null : CaptureFolder;
+
+    /// <summary>
     /// Written in the capture folder so a wrong or empty share is recognized. It
     /// sits inside the folder Syncthing must ignore, so it is never synchronized.
     /// </summary>

@@ -131,6 +131,13 @@ reaching the server.
 - **Cloud mode:** required. Medal records into this folder, and Medal Sync
   uploads it.
 
+The clip drive shows this folder itself, so `M:\Clips` is its `Clips`
+folder. Once it holds clips, keep the same folder: pick the folder that
+contains `Clips`, such as `D:\Medal`, not `D:\Medal\Clips`. The wizard refuses
+a folder inside or above the current local copy, which would make Medal look
+for every clip in the wrong place. To start a new copy, choose an empty folder
+elsewhere.
+
 ### Provider credential file and cloud sign-in
 
 The credential file is where rclone keeps your Google Drive, OneDrive or
