@@ -49,6 +49,9 @@ internal static class StorageMigrationCommands
                 throw new UnsafeOperationException("Migration to Google Drive cloud mode requires a server-mode or cloud-mode source library.");
             if (!preview) StorageMigration.Validate(plan!, source, device, fingerprint);
             var target = preview ? Target() : plan!.Target;
+            // Refuse a misplaced local copy before reviewing or retiring the source: once Apply has
+            // migrated the journal, a refusal from the configuration review would strand this PC.
+            if (!rollback) ConfigurationReview.RequireLocalCopyLevel(source, target);
             var backend = CloudCoordination.For(target);
             var sourceStore = CoordinationStore.Open(source);
             var migration = new StorageMigration(source, state, device, sourceStore, target, backend, Guard);
