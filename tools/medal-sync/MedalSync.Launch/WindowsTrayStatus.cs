@@ -48,6 +48,11 @@ internal sealed class WindowsTrayStatus : ApplicationContext
     private readonly Platform.WindowsIdle _idle = new();
     private Process? _prefetch;
     private DateTime _nextPrefetch = DateTime.UtcNow + TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan AscentSyncInterval = TimeSpan.FromMinutes(10);
+    private readonly Func<bool> _ascentConfigured;
+    private readonly Func<Process?> _startAscentSync;
+    private Process? _ascentSync;
+    private DateTime _nextAscentSync = DateTime.UtcNow + TimeSpan.FromMinutes(2);
     private readonly DesktopNotifier _notifier = new();
     private readonly Action<DesktopNotification> _showNotification;
     private readonly Action<bool> _saveNotifications;
@@ -109,8 +114,11 @@ internal sealed class WindowsTrayStatus : ApplicationContext
         Func<Task<CloudRetryCommandResult>>? runCloudRetry = null, Action<ProcessStartInfo>? startProcess = null,
         Action<DesktopNotification>? showNotification = null, Func<bool>? readNotifications = null, Action<bool>? saveNotifications = null,
         Func<bool>? prefetchDue = null, Func<Process?>? startPrefetch = null,
-        Func<string, Task<CloudRetryCommandResult>>? runSignIn = null)
+        Func<string, Task<CloudRetryCommandResult>>? runSignIn = null,
+        Func<bool>? ascentConfigured = null, Func<Process?>? startAscentSync = null)
     {
+        _ascentConfigured = ascentConfigured ?? AscentConfigured;
+        _startAscentSync = startAscentSync ?? StartAscentSync;
         _runSignIn = runSignIn ?? RunSignIn;
         _prefetchDue = prefetchDue ?? (() => PrefetchEnabled() && _idle.IsIdle());
         _startPrefetch = startPrefetch ?? StartPrefetch;
@@ -225,6 +233,7 @@ internal sealed class WindowsTrayStatus : ApplicationContext
         if (status.Phase is SessionPhase.Ready or SessionPhase.Active or SessionPhase.Waiting) _finishFailure = null;
         if (status.Phase == SessionPhase.Ready && !_finishing && !_retryingCloud) _exitFailure = null;
         MaybePrefetch(status);
+        MaybeSyncAscent();
         _retry.Enabled = !_finishing && !_retryingCloud && status.CanRetry;
         _retryCloud.Enabled = !_finishing && !_retryingCloud && status.Phase == SessionPhase.Ready && status.CanRetryCloudCopies;
         _signInAgain.Visible = status.SignInRemote is not null || _signingIn;
@@ -262,7 +271,15 @@ internal sealed class WindowsTrayStatus : ApplicationContext
             or InvalidDataException or MedalSyncException) { /* Advisory: launch downloads what it needs. */ }
     }
 
-    private static bool PrefetchEnabled() => Platform.MediaPrefetch.Enabled(Config.MedalSyncConfig.Load(LocalState.ForCurrentUser().ConfigPath));
+    /// <summary>
+    /// Prefetch fills Medal's persistent local copy. Where Ascent replaces Medal that copy is retired (and may have been
+    /// removed on purpose), so it is never downloaded again in the background.
+    /// </summary>
+    private static bool PrefetchEnabled()
+    {
+        var state = LocalState.ForCurrentUser();
+        return !Launcher.AscentReplacesMedal(state) && Platform.MediaPrefetch.Enabled(Config.MedalSyncConfig.Load(state.ConfigPath));
+    }
 
     private static Process? StartPrefetch()
     {
@@ -274,6 +291,56 @@ internal sealed class WindowsTrayStatus : ApplicationContext
         try { if (process is not null) process.PriorityClass = ProcessPriorityClass.Idle; }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { /* Its downloads already run at low priority. */ }
         return process;
+    }
+
+    /// <summary>
+    /// Every ten minutes, when Ascent mode is set up, copy new Ascent clip files to and from the server in the background.
+    /// The command itself waits while Ascent is writing (recording or importing) and never deletes; nothing waits on it.
+    /// </summary>
+    private void MaybeSyncAscent()
+    {
+        if (_ascentSync is { } running)
+        {
+            bool exited;
+            try { exited = running.HasExited; }
+            catch (InvalidOperationException) { exited = true; }
+            if (!exited) return;
+            running.Dispose();
+            _ascentSync = null;
+        }
+        var now = DateTime.UtcNow;
+        if (_ending || now < _nextAscentSync) return;
+        _nextAscentSync = now + AscentSyncInterval;
+        try
+        {
+            if (!_ascentConfigured()) return;
+            _ascentSync = _startAscentSync();
+        }
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException
+            or InvalidDataException or MedalSyncException) { /* Advisory: the next interval tries again. */ }
+    }
+
+    private static bool AscentConfigured() => File.Exists(Ascent.AscentSyncConfig.PathIn(LocalState.ForCurrentUser()));
+
+    private static Process? StartAscentSync()
+    {
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "medal-sync.exe"))
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = false, RedirectStandardError = false };
+        foreach (string argument in new[] { "ascent", "sync", "--apply", "--when-quiet" }) start.ArgumentList.Add(argument);
+        var process = Process.Start(start);
+        try { if (process is not null) process.PriorityClass = ProcessPriorityClass.BelowNormal; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { /* Priority is only a courtesy. */ }
+        return process;
+    }
+
+    /// <summary>Exit and shutdown end a running Ascent sync; its staging files are hidden and never renamed into place.</summary>
+    private void StopAscentSync()
+    {
+        if (_ascentSync is not { } running) return;
+        try { if (!running.HasExited) running.Kill(entireProcessTree: true); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { /* Already gone. */ }
+        running.Dispose();
+        _ascentSync = null;
     }
 
     /// <summary>Exit and shutdown end a running prefetch; it keeps nothing partial in the local copy.</summary>
@@ -537,6 +604,7 @@ internal sealed class WindowsTrayStatus : ApplicationContext
     {
         _ending = true;
         StopPrefetch();
+        StopAscentSync();
         _timer.Stop();
         _icon.Visible = false;
         _panel.Close();
