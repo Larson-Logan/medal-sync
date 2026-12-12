@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <VersionPrefix>1.7.0</VersionPrefix>
+    <VersionPrefix>1.8.0</VersionPrefix>
     <!-- The release workflow passes the version it planned. A beta from dev can
          lead up to a higher version than this one, because pull request
          titles on dev need it before the release is prepared. -->
