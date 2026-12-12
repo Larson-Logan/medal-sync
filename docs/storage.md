@@ -18,7 +18,10 @@ PC; replicas send its media to cloud storage.
 
 The local collection and VFS cache are separate. `localCopyRoot` names a
 dedicated storage root, for example `E:\MedalLibrary`; with capture folder
-`M:\Clips`, persistent files live in `E:\MedalLibrary\Clips`. Never place
+`M:\Clips`, persistent files live in `E:\MedalLibrary\Clips`. With
+[`recordDirectly`](configuration.md#replication-local-copy-and-cloud-copies)
+enabled, Medal records into `E:\MedalLibrary` itself and skips the virtual
+drive. The shared library still uses `M:\Clips` on every PC. Never place
 either folder in a provider's desktop sync folder. Provider access uses rclone
 directly. Allow disk space for the collection, cache and new recordings.
 
@@ -29,25 +32,33 @@ mode and rclone primaries), a PC must have every referenced clip on its own
 disk before Medal can start there. After a long session on the other PC, that
 download would otherwise happen while you wait to start a game.
 
+At launch, Medal Sync downloads missing clips into a temporary folder under
+`localCopyRoot`, normally `.medal-sync-downloads`. It compares the downloaded
+bytes with primary storage and rechecks both library markers before moving
+clips into place. If the transfer or comparison fails, the next launch retries
+the missing clips. A file that appears at the destination during a download
+stays untouched and launch stops for review.
+
 While this PC is idle and does not own the library, the status app starts
 `medal-sync prefetch --apply` about every ten minutes. It downloads the clips
 the newest committed generation references and this PC lacks, newest first:
 
-- It runs only while the library is Ready or another PC holds it, under the
-  same rules as idle sync: no input for a minute, CPU use below 20 percent,
+- It runs only while the library is Ready or another PC holds it, with
+  no input for a minute, CPU use at or below 20 percent,
   Medal not running, idle priority and at most 2 MiB/s (or a lower
   `replication.bandwidthLimitMiB`).
 - It reads only a committed generation that passes verification, and only
   files that generation recorded as present on primary storage.
-- Files are downloaded into `.medal-sync-prefetch` beside the capture folder in
-  the local copy, byte-compared with primary storage and checked against the
-  size the generation recorded, then moved into place. A file already in the
-  local copy is never replaced. Prefetch refuses a capture folder inside
-  `.medal-sync-prefetch` (or the reverse), because it empties that folder.
+- Prefetch checks both library markers and downloads into a temporary
+  subfolder of `.medal-sync-prefetch` under `localCopyRoot`. This works with
+  direct recording too. It compares the bytes with primary storage and checks
+  the size recorded in the generation before moving each clip into place.
+  Existing clips are never replaced. Keep the virtual capture folder outside
+  `.medal-sync-prefetch`.
 - Input, Medal starting, a launch on this PC, shutdown, setup, a configuration
   change, a newer generation and low space (the `mount.minFreeGiB` reserve) stop
-  it. A partial download stays in the staging folder and is discarded; nothing
-  partial ever reaches the local copy.
+  it. Cleanup removes only the temporary subfolder recorded for this download.
+  If the process exits abruptly, the next run cleans up that subfolder.
 - It never takes ownership, writes to the journal or deletes library media.
   Launch still hydrates and verifies as before; prefetch only shortens it.
 

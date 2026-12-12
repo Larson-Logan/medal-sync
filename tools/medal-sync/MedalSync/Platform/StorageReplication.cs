@@ -26,15 +26,15 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
     { ReadBackFiles = _readBackFiles, ReadBackBytes = _readBackBytes, VerifiedDestinations = _verifiedDestinations };
 
     /// <summary>Copies only pending optional targets of a committed snapshot. The caller guards Ready and its exact generation.</summary>
-    public ReplicationResult RetryPending(LibrarySnapshot snapshot, string? targetName = null)
+    public ReplicationResult RetryPending(LibrarySnapshot snapshot, IReadOnlyList<string> selected)
     {
         _readBackFiles = 0; _readBackBytes = 0; _verifiedDestinations = 0;
         var replication = config.Replication ?? throw new UnsafeOperationException("No cloud copies are configured.");
         var pending = Pending(state, config.LibraryId).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var targets = replication.Targets.Where(t => !t.Required && pending.Contains(t.Name)
-            && (targetName is null || t.Name.Equals(targetName, StringComparison.OrdinalIgnoreCase))).ToArray();
-        if (targetName is not null && targets.Length == 0)
-            throw new UnsafeOperationException("The named target is not a pending optional cloud copy.");
+            && selected.Contains(t.Name, StringComparer.OrdinalIgnoreCase)).ToArray();
+        if (targets.Length != selected.Count)
+            throw new UnsafeOperationException("The selected cloud copies are no longer pending. Preview the retry again.");
         if (targets.Length == 0) return ReplicationResult.None;
         requireIdle();
         var source = config.PersistentMediaRoot is null ? config.ServerCapture : config.MountedCapture;
@@ -60,7 +60,6 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
             {
                 requireIdle();
                 deferred.Add(target.Name);
-                RecordPending([.. pending], DateTimeOffset.UtcNow, target.Name);
             }
             finally
             {
@@ -88,8 +87,9 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
         if (Directory.Exists(local.Display) && Directory.EnumerateFileSystemEntries(local.Display).Any())
             RequireMarker(local);
         RequireOrdinaryDirectory(local);
+        using var download = new MediaDownload(config, state);
         var media = ReplicationPlan.Media(snapshot, config.Capture);
-        var missing = media.Where(m => !PresentLocally(m.Relative)).ToList();
+        var missing = media.Where(m => !download.Present(m.Relative)).ToList();
         try
         {
             RequirePrimary();
@@ -116,15 +116,34 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
             return warning;
         }
         // Only files this PC lacks are probed and downloaded.
-        var onPrimary = missing.Where(m => _primary.ExistsOnServer(CapturePath(m.Relative))).Select(m => m.Relative).ToList();
-        var nowhere = missing.Where(m => m.Required && !onPrimary.Contains(m.Relative, StringComparer.OrdinalIgnoreCase)).ToList();
+        var onPrimary = missing.Where(m => _primary.ExistsOnServer(CapturePath(m.Relative)))
+            .ToDictionary(m => m.Relative, m => _primary.SizeOnServer(CapturePath(m.Relative)), StringComparer.OrdinalIgnoreCase);
+        var nowhere = missing.Where(m => m.Required && !onPrimary.ContainsKey(m.Relative)).ToList();
         if (nowhere.Count > 0)
             throw new IOException($"Referenced media is missing on this PC and on primary storage, for example {nowhere[0].Relative}; replication was refused.");
-        RequireDownloadSpace(localRoot, onPrimary);
+        download.Recover();
+        RequireDownloadSpace(localRoot, onPrimary.Values);
         ClaimLocal();
         // Files only this PC holds (for example after switching primaries) are uploaded and verified at finish.
-        CopyAndCheck(config.PrimaryCapture, local.Display, onPrimary, credentials: config.PrimaryIsRclone, replica: "Persistent local media");
+        if (onPrimary.Count == 0) return null;
+        Download(download, onPrimary.Keys.ToArray());
+        foreach (var (relative, size) in onPrimary)
+        {
+            if (!download.Place(relative, size))
+                throw new IOException("A local clip appeared during download. It was preserved. Review it before launching again.");
+        }
         return null;
+    }
+
+    /// <summary>Neither launch nor prefetch may expose a download before the whole transfer passes its byte check.</summary>
+    internal void Download(MediaDownload download, IReadOnlyList<string> files)
+    {
+        download.RequireLocal();
+        CopyAndCheck(config.PrimaryCapture, download.Begin(), files, credentials: config.PrimaryIsRclone,
+            replica: "Persistent local media", download: true);
+        requireIdle();
+        RequirePrimary();
+        download.RequireLocal();
     }
 
     public ReplicationResult Publish(LibrarySnapshot snapshot) => PublishCore(snapshot, null);
@@ -157,7 +176,8 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
         List<string> verified = [], deferred = [];
         // Evidence is saved after every target, so a later required failure or shutdown keeps earlier deferrals.
         var pending = Pending(state, config.LibraryId).Select(p => p.Name)
-            .Where(name => replication.Targets.Any(t => !t.Required && t.Name == name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Where(name => replication.Targets.Any(t => !t.Required && t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         Directory.CreateDirectory(Path.Combine(state.Root, "replication"));
         foreach (var target in replication.Targets)
         {
@@ -180,7 +200,7 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
                 pending.Add(target.Name);
                 Report(SessionPhase.Verifying, $"Cloud copy '{target.Name}' is unavailable; it will be retried on the next finish.", target.Name);
             }
-            if (!idle) RecordPending([.. pending], DateTimeOffset.UtcNow);
+            if (!idle) RecordPending([.. pending], DateTimeOffset.UtcNow, target.Name);
         }
         requireIdle();
         RequireMarker(source);
@@ -193,7 +213,7 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
             files = files.Count, localCopy = replication.LocalCopyRoot is not null, primary = config.PrimaryCapture,
             targets = verified.ToArray(), deferred = deferred.ToArray(),
         }));
-        RecordPending([.. pending], DateTimeOffset.UtcNow);
+        RecordPending([.. pending], DateTimeOffset.UtcNow, attempted: null);
         return Result(deferred);
     }
 
@@ -223,11 +243,11 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
         AtomicFile.Replace(PendingPath(state), Json.Serialize(new PendingReplicas(1, libraryId, pending.ToArray())));
     }
 
-    private void RecordPending(IReadOnlyList<string> deferred, DateTimeOffset now, string? attempted = null)
+    private void RecordPending(IReadOnlyList<string> deferred, DateTimeOffset now, string? attempted)
     {
         var previous = Pending(state, config.LibraryId).ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
         var targets = deferred.Select(name => new PendingReplica(name, previous.TryGetValue(name, out var old) ? old.Since : now,
-            attempted is null || name.Equals(attempted, StringComparison.OrdinalIgnoreCase) || old is null ? now : old.LastAttempt)).ToArray();
+            name.Equals(attempted, StringComparison.OrdinalIgnoreCase) || old is null ? now : old.LastAttempt)).ToArray();
         string path = PendingPath(state);
         if (targets.Length == 0) { File.Delete(path); return; }
         AtomicFile.Replace(path, Json.Serialize(new PendingReplicas(1, config.LibraryId, targets)));
@@ -252,13 +272,13 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
     }
 
     /// <summary>Refuses a download that would leave less than the configured free-space reserve, before any byte is copied.</summary>
-    private void RequireDownloadSpace(string localRoot, IReadOnlyList<string> downloads)
+    private void RequireDownloadSpace(string localRoot, IReadOnlyCollection<long?> downloads)
     {
         if (downloads.Count == 0) return;
         long bytes = 0;
-        foreach (string relative in downloads)
+        foreach (long? length in downloads)
         {
-            long size = Math.Max(0, _primary.SizeOnServer(CapturePath(relative)) ?? 0);
+            long size = Math.Max(0, length ?? 0);
             bytes = bytes > long.MaxValue - size ? long.MaxValue : bytes + size;
         }
         if (bytes == 0) return; // Nothing measurable to budget.
@@ -272,16 +292,12 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
 
     private void ClaimLocal()
     {
-        Directory.CreateDirectory(config.MountedCapture.Display);
-        string marker = config.MountedCapture.Append(MedalSyncConfig.StorageMarker).Display;
-        if (!File.Exists(marker)) AtomicFile.CreateNew(marker, System.Text.Encoding.UTF8.GetBytes(config.LibraryId + "\n"));
-    }
-
-    private bool PresentLocally(string relative)
-    {
-        var found = _probe.Probe(config.MountedCapture.Append(relative.Split('/')), config.MountedCapture);
-        if (found.HasReparsePoint || found.IsDirectory) throw new IOException("Local media contains a link or directory in place of a clip; replication was refused.");
-        return found.Exists;
+        // Primary checks can take minutes. Recheck the folder before claiming it, even when starting offline.
+        var local = config.MountedCapture;
+        RequireOrdinaryDirectory(local);
+        Directory.CreateDirectory(local.Display);
+        if (Directory.EnumerateFileSystemEntries(local.Display).Any()) RequireMarker(local);
+        else AtomicFile.CreateNew(local.Append(MedalSyncConfig.StorageMarker).Display, System.Text.Encoding.UTF8.GetBytes(config.LibraryId + "\n"));
     }
 
     private string CapturePath(string relative) => config.Capture.Append(relative.Split('/')).Display;
@@ -311,7 +327,7 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
         _verifiedDestinations++;
     }
 
-    private void CopyAndCheck(string source, string target, IReadOnlyList<string> files, bool credentials, bool versionConflicts = false, string? replica = null, bool sizeOnly = false, string? detail = null)
+    private void CopyAndCheck(string source, string target, IReadOnlyList<string> files, bool credentials, bool versionConflicts = false, string? replica = null, bool sizeOnly = false, string? detail = null, bool download = false)
     {
         requireIdle();
         if (files.Count == 0) return;
@@ -347,8 +363,10 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
                         : (command == "copy" ? "Copying selected clips. " : "Checking selected clips. ") + detail, Replica: replica)); }
                 catch (Exception) { /* UI telemetry cannot interrupt required copies. */ }
                 var arguments = ReplicationPlan.Arguments(command, source, target, list, configFile,
-                    idle ? Math.Min(config.Replication?.BandwidthLimitMiB ?? 2, 2) : credentials ? config.Replication?.BandwidthLimitMiB : null,
+                    idle ? Math.Min(config.Replication?.BandwidthLimitMiB ?? MediaPrefetch.BackgroundLimitMiB, MediaPrefetch.BackgroundLimitMiB) : credentials ? config.Replication?.BandwidthLimitMiB : null,
                     versionDirectory, sizeOnly).ToList();
+                // A staged file whose primary disappeared between copy and check must fail verification.
+                if (download && command == "check") arguments.Remove("--one-way");
                 if (idle)
                 {
                     arguments[arguments.IndexOf("--transfers") + 1] = "1";
@@ -366,7 +384,9 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
     private void RequireMarker(WindowsPath folder)
     {
         RequireOrdinaryDirectory(folder);
-        if (File.ReadAllText(folder.Append(MedalSyncConfig.StorageMarker).Display).Trim() != config.LibraryId)
+        var marker = folder.Append(MedalSyncConfig.StorageMarker);
+        if (_probe.Probe(marker, folder) is { HasReparsePoint: true } or { IsDirectory: true }
+            || File.ReadAllText(marker.Display).Trim() != config.LibraryId)
             throw new IOException("Storage belongs to another library; replication was refused.");
     }
 

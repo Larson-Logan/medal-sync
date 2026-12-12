@@ -274,6 +274,7 @@
     "tools/medal-sync/MedalSync/Platform/KeepAwake.cs": ["unit", "desktop", "storage"],
     "tools/medal-sync/MedalSync/Platform/MedalCompatibility.cs": ["unit", "desktop", "storage"],
     "tools/medal-sync/MedalSync/Platform/MedalEnvironment.cs": ["unit", "desktop", "storage"],
+    "tools/medal-sync/MedalSync/Platform/MediaDownload.cs": ["unit", "desktop", "storage"],
     "tools/medal-sync/MedalSync/Platform/MediaPrefetch.cs": ["unit", "desktop", "storage"],
     "tools/medal-sync/MedalSync/Platform/MountUploadLimit.cs": ["unit", "desktop", "storage"],
     "tools/medal-sync/MedalSync/Platform/NativeBackupBuilds.cs": ["unit", "desktop", "storage"],

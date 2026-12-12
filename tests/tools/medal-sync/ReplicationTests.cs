@@ -482,6 +482,44 @@ public sealed class ReplicationTests : IDisposable
     }
 
     [Fact]
+    public void ReadyRetryOnlyAppliesThePlannedTargetsEvenIfMoreBecomePending()
+    {
+        var (original, state, snapshot) = WithReplica(required: false);
+        var config = original with { Replication = original.Replication! with {
+            Targets = [new("cloud", "onedrive:MedalSync"), new("second", "other:MedalSync")] } };
+        Defer(config, state);
+        var store = ReadyStore(config, snapshot);
+        List<IReadOnlyList<string>> commands = [];
+        var retry = new ReadyReplicaRetry(config, state, store, () => { }, commands.Add);
+        var plan = retry.Plan("CLOUD");
+        StorageReplication.MarkPending(state, config.LibraryId, "second", DateTimeOffset.UtcNow);
+        var later = StorageReplication.Pending(state, config.LibraryId).Single(p => p.Name == "second");
+
+        Assert.Empty(retry.Apply(plan).Deferred);
+        Assert.Equal(["copy", "check"], commands.Select(c => c[0]));
+        Assert.All(commands, c => Assert.StartsWith("onedrive:", c[2]));
+        Assert.Equal(later, Assert.Single(StorageReplication.Pending(state, config.LibraryId)));
+    }
+
+    [Fact]
+    public void InterruptedFinishPreservesUnattemptedReplicaEvidenceAcrossCasingChanges()
+    {
+        var (original, state, snapshot) = WithReplica(required: false);
+        Defer(original, state);
+        var pending = Assert.Single(StorageReplication.Pending(state, original.LibraryId));
+        var config = original with { Replication = original.Replication! with {
+            Targets = [new("first", "other:MedalSync"), new("Cloud", "onedrive:MedalSync")] } };
+        var replication = new StorageReplication(config, state, () => { }, args =>
+        {
+            if (args[2].StartsWith("onedrive:", StringComparison.Ordinal))
+                throw new OperationCanceledException();
+        });
+
+        Assert.Throws<OperationCanceledException>(() => replication.Publish(snapshot));
+        Assert.Equal(pending, Assert.Single(StorageReplication.Pending(state, config.LibraryId)));
+    }
+
+    [Fact]
     public void ReadyRetryLeavesOfflineTargetPendingAndLaterClearsIt()
     {
         var (config, state, snapshot) = WithReplica(required: false);
@@ -597,7 +635,12 @@ public sealed class ReplicationTests : IDisposable
         var (config, state, snapshot) = WithReplica(required: false);
         var primary = new OfflinePrimary { Offline = false };
         List<string> commands = [];
-        var replication = new StorageReplication(config, state, () => { }, arguments => commands.Add(arguments[0]), primary: primary);
+        var replication = new StorageReplication(config, state, () => { }, arguments =>
+        {
+            commands.Add(arguments[0]);
+            if (arguments[0] == "copy")
+                File.Copy(Path.Combine(arguments[1], "clip.mp4"), Path.Combine(arguments[2], "clip.mp4"));
+        }, primary: primary);
         replication.Prepare(snapshot); // The new primary is empty; the only copy is local and uploads at finish.
         Assert.Empty(commands);
         File.Delete(config.MountedCapture.Append("clip.mp4").Display);

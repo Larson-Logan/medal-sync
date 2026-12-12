@@ -45,7 +45,6 @@ internal sealed class WindowsTrayStatus : ApplicationContext
     private static readonly TimeSpan PrefetchInterval = TimeSpan.FromMinutes(10);
     private readonly Func<bool> _prefetchDue;
     private readonly Func<Process?> _startPrefetch;
-    private readonly Platform.WindowsIdle _idle = new();
     private Process? _prefetch;
     private DateTime _nextPrefetch = DateTime.UtcNow + TimeSpan.FromMinutes(1);
     private static readonly TimeSpan AscentSyncInterval = TimeSpan.FromMinutes(10);
@@ -120,7 +119,8 @@ internal sealed class WindowsTrayStatus : ApplicationContext
         _ascentConfigured = ascentConfigured ?? AscentConfigured;
         _startAscentSync = startAscentSync ?? StartAscentSync;
         _runSignIn = runSignIn ?? RunSignIn;
-        _prefetchDue = prefetchDue ?? (() => PrefetchEnabled() && _idle.IsIdle());
+        // The child samples CPU over two seconds. Samples ten minutes apart here would miss the first idle interval.
+        _prefetchDue = prefetchDue ?? (() => Platform.WindowsIdle.NoRecentInput() && PrefetchEnabled());
         _startPrefetch = startPrefetch ?? StartPrefetch;
         _readStatus = readStatus ?? SessionCommands.ReadDesktopStatus;
         _runFinish = runFinish ?? RunFinish;
