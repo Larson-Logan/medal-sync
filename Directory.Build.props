@@ -1,6 +1,10 @@
 <Project>
   <PropertyGroup>
     <VersionPrefix>1.7.0</VersionPrefix>
+    <!-- The release workflow passes the version it planned. A beta from dev can
+         lead up to a higher version than this one, because pull request
+         titles on dev need it before the release is prepared. -->
+    <VersionPrefix Condition="'$(MedalVersionPrefix)' != ''">$(MedalVersionPrefix)</VersionPrefix>
     <!-- Hotfix counter, the fourth part of the release version. The release
          workflow sets it for each merge to main; local builds use 00. -->
     <MedalReleaseRevision Condition="'$(MedalReleaseRevision)' == ''">00</MedalReleaseRevision>

@@ -5,7 +5,11 @@ programs. Every merge to `main` publishes a release tagged
 `vMAJOR.MINOR.PATCH.NN`, where `NN` is a hotfix counter: `.00` when the merge
 changes `VersionPrefix`, otherwise one more than the last release of that
 version. Every merge to `dev` also publishes a beta of the next release, such
-as `v1.3.1.02-beta.1`; see [beta releases](#beta-releases).
+as `v1.3.1.02-beta.1`; see [beta releases](#beta-releases). One
+[release workflow](../.github/workflows/release.yml) does both, and one
+[planner](../scripts/release_plan.py) chooses every version, so a beta, the
+promotion check and the release always agree; see
+[why this release method](#why-this-release-method).
 [Versions and schemas](versioning.md) explains which part to raise and how file
 formats and Medal schemas are versioned.
 
@@ -106,30 +110,43 @@ checking for unmerged commits and local edits.
 
 ### Promote dev to main
 
-First prepare the release on a branch from `dev`. The
+First prepare the release. The
 [release preparation script](../scripts/prepare-release.py) chooses the version
 from the pull request titles that `dev` has and `main` does not, raises
 `VersionPrefix` when they need it and renames `## Unreleased` to the release
-heading:
+heading. With `--open-pr` it does all of this in one step, with your GitHub
+CLI sign-in:
+
+```powershell
+python scripts/prepare-release.py --open-pr --dry-run   # show the plan only
+python scripts/prepare-release.py --open-pr
+```
+
+It fetches `main`, `dev` and tags, prepares `origin/dev` in a temporary
+worktree, so the checkout you run it from is never changed, pushes
+`release/prepare-VERSION` and opens its pull request into `dev`, titled such as
+`release: prepare 1.5.0`, with the promoted pull requests grouped in its
+description. Merge it once its checks pass. Without `--open-pr` it changes the
+checked-out files instead, for a branch you commit yourself:
 
 ```powershell
 git fetch origin main dev --tags
 git switch -c release/prepare origin/dev
-python scripts/prepare-release.py --dry-run   # show the plan only
 python scripts/prepare-release.py
 ```
 
-It prints the version, the pull request title, such as
-`release: prepare 1.5.0`, and the promoted pull requests grouped for the
-promotion's description. Commit the two files and merge that pull request into
-`dev`. If more pull requests merge before the promotion, run it again: it moves
+If more pull requests merge before the promotion, run it again: it moves
 their entries, and any section prepared for a release that never shipped, such
 as a hotfix that a later feature turned into a new minor version, under one
 heading. On a branch that is already prepared it changes nothing.
 
-Then open a pull request from `dev` to `main` and merge it once
-`validate` is green. Its title is free-form, and the title check labels it
-`promotion` so release notes skip it. Fix anything it finds on `dev` first.
+The prepared version is no surprise: the betas published from `dev` already
+carry it, because the beta planner applies the same rules to the same titles.
+
+Then open a pull request from `dev` to `main`, titled such as
+`Promote dev: 1.5.0`, and merge it once `validate` is green. Its title is
+free-form, and the title check labels it `promotion` so release notes skip it.
+Fix anything it finds on `dev` first.
 
 On every pull request into `main`, validation runs the
 [promotion check](../scripts/check-promotion.py) before any suite. It compares
@@ -146,8 +163,8 @@ the `dev` commit with `main` and fails when:
   shipped. A release with only internal changes still needs a heading that
   says so.
 
-The check chooses the version as the release workflow does and names it in
-the run summary. Preview it before opening the promotion:
+The check chooses the version with the release workflow's own
+[planner](../scripts/release_plan.py) and names it in the run summary. Preview it before opening the promotion:
 
 ```powershell
 git fetch origin main dev --tags
@@ -192,7 +209,7 @@ prints `SKIP` and exits 0.
 
 Pull requests run [validation](../.github/workflows/validate.yml), and a newer
 push to a pull request cancels its older run. Pushes to `dev` and `main` run it
-only through the [beta](#beta-releases) and release workflows, so each commit is
+only through the [release workflow](#beta-releases), so each commit is
 validated once and publishing waits for every suite. All jobs use
 standard GitHub-hosted runners, which cost no Actions minutes for this public
 repository; never move these jobs to larger runners, which are always billed.
@@ -262,16 +279,19 @@ download the newest setup from the
 later updates are found normally.
 
 The [release workflow](../.github/workflows/release.yml) starts on its own for
-every push to `main`, or from **Run workflow** on the Actions tab for `main`;
-it never builds another branch. Runs never overlap, so two merges never take
+every push to `main` (a stable release) and `dev` (a [beta](#beta-releases)),
+or from **Run workflow** on the Actions tab for either branch; it never builds
+another branch. Its planning job runs
+[release_plan.py](../scripts/release_plan.py) on a full checkout without
+credentials. Runs for the same branch never overlap, so two merges never take
 the same number. It does nothing when the commit is no longer the tip of
 `main`, so rerunning an older failed run never publishes older code under a
 newer number, or when a release, draft or published, already targets that
 commit, so a rerun never publishes twice.
 
-Otherwise it checks the version format and main ancestry, refuses a `v*` tag
+Otherwise it checks the version format and branch ancestry, refuses a `v*` tag
 that already points at a different commit and calls the full validation
-workflow with the chosen number and caches disabled. That workflow builds both
+workflow with the chosen version and caches disabled. That workflow builds both
 packages once, tests native installation and retains the tested setup EXE,
 portable ZIP and checksums as the `release-assets` artifact for seven days.
 Installer failure logs are retained for the same period.
@@ -326,6 +346,49 @@ checks, and prereleases are too unless a PC opts in to
 [betas](#beta-releases). A published stable setup is advertised on the
 next desktop launch; installation stays
 explicit and verifies Ready status.
+
+## Why this release method
+
+The release process was reviewed against the common alternatives in December
+2026:
+
+- [release-please](https://github.com/googleapis/release-please) keeps a
+  release pull request from Conventional Commits and tags it when merged.
+  Its versioning strategies are built around three-part Semantic Versioning,
+  so the `NN` hotfix counter would need a custom strategy, and its
+  prerelease support is per-branch configuration rather than a beta of the
+  next release. It also tags at merge time, before this pipeline's uncached
+  validation of every suite.
+- [semantic-release](https://github.com/semantic-release/semantic-release)
+  releases on every merge without a reviewed changelog, and its branch-based
+  prereleases have the same mismatch with the four-part version.
+- MSBuild versioning tools such as MinVer or Nerdbank.GitVersioning derive a
+  version from tags or commit height. They do not choose MAJOR or MINOR from
+  pull request types or check the changelog.
+
+Every installed Medal Sync compares four-part versions and understands betas
+of that form, so changing the scheme would strand installed PCs. The method
+kept is the one this project already enforces, with its rules in one place:
+
+1. Squash-merged pull request titles (Conventional Commits) on `dev` decide the
+   next version; [release_plan.py](../scripts/release_plan.py) is the only
+   code that computes it, for betas, the promotion check and releases.
+2. Every merge to `dev` is built once, validated once without caches and
+   published as a beta of that version, so opted-in PCs test the actual
+   candidate.
+3. `prepare-release.py --open-pr` turns the reviewed `## Unreleased` changelog
+   into the release heading in one pull request.
+4. A promotion reuses the beta validation of the identical tree, and the
+   stable run validates again, then publishes exactly the tested files: draft
+   first, attested, tagged by the release app.
+
+This draft-then-publish order is what GitHub's
+[immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)
+setting needs, so it can be turned on in **Settings > General > Releases**
+without workflow changes. Once on, published assets and their tag cannot
+change, and GitHub adds a release attestation that `gh release verify TAG`
+checks. A deleted immutable release's tag name cannot be reused; beta cleanup
+already keeps every tag and never reuses a number.
 
 ### Code signing
 
@@ -384,15 +447,18 @@ separate GitHub settings. No build or test deploys onto a live library.
 
 ## Beta releases
 
-The [beta workflow](../.github/workflows/beta.yml) publishes every push to
-`dev` as a GitHub prerelease of the release that promoting `dev` would publish
-next, tagged `vMAJOR.MINOR.PATCH.NN-beta.N`, such as `v1.3.1.02-beta.3`.
+The [release workflow](../.github/workflows/release.yml) publishes every push
+to `dev` as a GitHub prerelease of the release that promoting `dev` would
+publish next, tagged `vMAJOR.MINOR.PATCH.NN-beta.N`, such as `v1.3.1.02-beta.3`.
+The version comes from `dev`'s pull request titles, as the
+[promotion check](#promote-dev-to-main) requires it: once `dev` holds a `feat`
+pull request, the next beta leads up to the next MINOR version, such as
+`v1.8.0.00-beta.1` after `v1.7.0.00`, before anyone raises `VersionPrefix`.
 [Versions and schemas](versioning.md#betas) explains the numbering. It can also
-be started from **Run workflow** on the Actions tab for `dev`; it never builds
-another branch.
+be started from **Run workflow** on the Actions tab for `dev`.
 
-It works like the release workflow. Runs never overlap, and a queued newer push
-replaces an older one; it uses its own concurrency group, so a beta never
+A beta run works like a stable one. Runs never overlap, and a queued newer push
+replaces an older one; betas use their own concurrency group, so a beta never
 replaces a queued release. It does nothing when the commit is no longer the tip
 of `dev` or already has a release. Otherwise it passes the beta label to the
 full validation workflow, which checks the commit is on `dev`, builds both
@@ -405,7 +471,7 @@ release; choose **Run workflow** on `dev` to take the next number.
 
 This run is `dev`'s only full validation: validation does not run on its own
 for pushes to `dev`, so each commit is tested once and a flaky test has one
-chance to fail it, not two. A promotion reuses the result of its `Validate beta`
+chance to fail it, not two. A promotion reuses the result of its `Validate`
 job, even when publishing failed afterwards. A commit whose beta run was
 skipped or replaced in the queue by a newer push has no beta validation, so
 promoting it runs every suite.

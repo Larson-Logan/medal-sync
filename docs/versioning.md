@@ -52,16 +52,20 @@ Every merge to `dev` is also published as a beta of the release that promoting
 `dev` would publish next. Betas use `MAJOR.MINOR.PATCH.NN-beta.N` and are tagged
 `vMAJOR.MINOR.PATCH.NN-beta.N`, for example `v1.3.1.02-beta.3`:
 
-- `MAJOR.MINOR.PATCH.NN` is that next release: `VersionPrefix` on `dev`, and
-  one more than the highest `NN` already released for it, or `.00` when it has
-  none yet. Betas never raise `NN` themselves.
+- `MAJOR.MINOR.PATCH.NN` is that next release. `MAJOR.MINOR.PATCH` is
+  `VersionPrefix` on `dev`, raised as far as `dev`'s pull request titles need
+  (a breaking `type!:` title raises MAJOR, a `feat` title MINOR), exactly as
+  the [promotion check](releases.md#promote-dev-to-main) will require it. `NN`
+  is one more than the highest counter already released for it, or `.00` when
+  it has none yet. Betas never raise `NN` themselves.
 - `N` counts the betas of that release from 1. Once it is released, the next
   merge to `dev` starts the betas of the release after it, again at `beta.1`.
 
 So after `v1.3.1.01`, merges to `dev` publish `v1.3.1.02-beta.1`,
 `v1.3.1.02-beta.2` and so on; promoting `dev` then releases `v1.3.1.02`, and
-the next merge to `dev` publishes `v1.3.1.03-beta.1`. Raising `VersionPrefix`
-to `1.4.0` on `dev` moves the betas to `v1.4.0.00-beta.1`. A beta sorts before
+the next merge to `dev` publishes `v1.3.1.03-beta.1`. Merging a `feat` pull
+request to `dev` moves the betas to `v1.4.0.00-beta.1` at once, and they keep
+counting when the release is prepared and `VersionPrefix` becomes `1.4.0`. A beta sorts before
 its release, as in [Semantic Versioning](https://semver.org/#spec-item-11).
 
 Betas are GitHub prereleases and are never marked Latest, so update checks
