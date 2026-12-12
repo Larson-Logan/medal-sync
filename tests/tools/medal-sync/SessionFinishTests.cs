@@ -155,6 +155,25 @@ public sealed partial class SessionTests
     }
 
     [Fact]
+    public void Schema6UpdateDuringSessionPublishesToAnExistingSchema5Library()
+    {
+        var (pc, basis, storyboard, _) = PublishSchema5WhileOtherPcLags();
+        MedalFixture.UpgradeToSchema5(pc.Database);
+        AssertStarted(pc.Coordinator.Launch());
+        string session = _store.ReadJournal().SessionId!;
+        MedalFixture.UpgradeFromSchema5To6(pc.Database);
+        Record(pc, "after-update");
+        pc.Medal.Running = false;
+
+        Assert.Equal(FinishStatus.Published, pc.Coordinator.Finish(session).Status);
+        var next = _store.Generations.Read(2).Snapshot;
+        Assert.Equal(OwnershipState.Clean, _store.ReadJournal().State);
+        Assert.Equal(basis.SchemaVersion, next.SchemaVersion);
+        Assert.Equal(basis.RowCount("contents") + 1, next.RowCount("contents"));
+        Assert.Contains(AssetInventory.Collect(next), asset => asset.Path == storyboard && asset.Role == AssetRole.Required);
+    }
+
+    [Fact]
     public void Schema4PcKeepsSchema5ColumnsWhenItPublishesChanges()
     {
         var (lagging, published, storyboard, _) = PublishSchema5WhileOtherPcLags();

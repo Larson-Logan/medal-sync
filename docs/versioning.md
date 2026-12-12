@@ -143,9 +143,9 @@ supported schema is identified by three values, all of which must match:
 
 | Value | Where it comes from | Supported |
 | --- | --- | --- |
-| `user_version` | SQLite `PRAGMA user_version` | `4` or `5` |
-| Counter definitions version | `content_counts.__defsVersion` | `3` |
-| Schema fingerprint | SHA-256 of the normalized schema objects | One per supported version, from Medal 2643.583.1 and 2649.702.1 |
+| `user_version` | SQLite `PRAGMA user_version` | `4`, `5` or `6` |
+| Counter definitions version | `content_counts.__defsVersion` | `3` for schemas 4 and 5, `4` for schema 6 |
+| Schema fingerprint | SHA-256 of the normalized schema objects | One per supported version, from Medal 2643.583.1, 2649.702.1 and 2650.738.1 |
 
 `medal-sync version` and `compatibility --json` report the schema found on this
 PC and whether it is supported. A Medal update that changes any of the three
@@ -153,7 +153,7 @@ values is refused before launch and before publishing: ownership and cache stay
 on the PC until a Medal Sync release adds the new schema. Supporting a new
 schema is a minor release; dropping one is a major release.
 
-Each generation records the schema it was read from. A schema 5 PC can restore
+Each generation records the schema of its snapshot. A schema 5 PC can restore
 a schema 4 generation or audit an interrupted session against it. Older rows
 start with an empty `storyboard_path`. Medal updates arrive on different days on
 different PCs, so a PC whose Medal still uses schema 4 can also start from a
@@ -161,8 +161,11 @@ schema 5 generation. It restores the rows without `storyboard_path`, and when it
 publishes, each clip it kept carries the storyboard path the shared generation
 had, so the next generation is still schema 5 and nothing is lost. The same
 applies once Medal migrates that PC, while its new column is still entirely
-empty. Only a Medal migration that appends nullable columns gets this two-way
-conversion; any other schema change still needs a reviewed adapter. `history diff` refuses to
+empty. Schema 6 adds local indexes and derives its tag tables from clip
+metadata. Its shared fields are the same as schema 5. Finishing an existing
+schema 5 library from a schema 6 PC keeps the shared snapshot in schema 5, so
+older Medal Sync builds can still read it. Restoring into a schema 6 database
+rebuilds the local tag tables using Medal's triggers. `history diff` refuses to
 compare generations from different schemas. Enrollment allows PCs to run
 different Medal app and recorder versions only when their supported schemas match exactly; see
 [requirements and limits](getting-started.md#requirements-and-limits) and

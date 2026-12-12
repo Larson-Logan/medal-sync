@@ -151,11 +151,7 @@ internal static class LibraryRestorer
                 throw new IncompatibleLibraryException($"The snapshot's {table.Name} columns do not match this library. Nothing was changed.");
             }
         }
-        var counts = snapshot.Table("content_counts");
-        int keyIndex = counts.ColumnIndex("key");
-        int countIndex = counts.ColumnIndex("count");
-        var definitions = counts.Rows.FirstOrDefault(r => TableSnapshot.Text(r[keyIndex]) == MedalSchema.DefinitionsVersionKey);
-        if (definitions?[countIndex] is not IntegerCell { Value: MedalSchema.SupportedDefinitionsVersion })
+        if (!MedalSchema.HasExpectedCounterDefinitions(snapshot, schema.UserVersion))
         {
             throw new IncompatibleLibraryException("The snapshot's counter definitions version is missing or unsupported. Nothing was changed.");
         }
@@ -163,11 +159,17 @@ internal static class LibraryRestorer
 
     private static void Replace(SqliteConnection connection, SqliteTransaction transaction, LibrarySnapshot snapshot)
     {
-        // Deleting content_counts first turns the insert triggers' counter
-        // updates into no-ops; the snapshot's own counters are inserted last.
-        foreach (string table in new[] { "contents", "deleted_contents", "content_counts" })
+        // Clear the shared tables before inserting. The snapshot's counters go
+        // in last so the contents insert triggers cannot increment them twice.
+        foreach (string table in MedalSchema.LibraryTables)
         {
             LibraryDatabase.Execute(connection, transaction, $"DELETE FROM {MedalSchema.Quote(table)}");
+        }
+        if (snapshot.SchemaVersion == 6)
+        {
+            // These are derived from metadata. Clear any stale entries and let
+            // Medal's own insert triggers rebuild them in the same transaction.
+            LibraryDatabase.Execute(connection, transaction, "DELETE FROM content_tag_counts; DELETE FROM content_user_tags;");
         }
         foreach (string table in MedalSchema.LibraryTables) Insert(connection, transaction, snapshot.Table(table));
     }

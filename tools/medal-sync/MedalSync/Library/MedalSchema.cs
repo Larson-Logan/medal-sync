@@ -14,7 +14,7 @@ internal sealed record SchemaInfo(
 {
     public bool IsSupported =>
         MedalSchema.IsSupported(UserVersion, Fingerprint)
-        && DefinitionsVersion == MedalSchema.SupportedDefinitionsVersion;
+        && DefinitionsVersion == MedalSchema.ExpectedDefinitionsVersion(UserVersion);
 }
 
 /// <summary>
@@ -25,23 +25,22 @@ internal static partial class MedalSchema
 {
     private const string Version4Fingerprint = "5d696e3f51fe0b52494cd0c50b011540f7f2db117295ba11b9226579fdea6420";
     private const string Version5Fingerprint = "a3c0354bf126b9c33ce485b1ecaf575b786096afbe0190fd40ec799471accac4";
+    private const string Version6Fingerprint = "d04ef26ffe6d8318b287ec29bdb64d0eeb2a1fda4e67562f9f337fe6e88e2127";
     public const string StoryboardPath = "storyboard_path";
 
     /// <summary><c>content_counts.__defsVersion</c>: the counter trigger definitions.</summary>
-    public const long SupportedDefinitionsVersion = 3;
+    public static long ExpectedDefinitionsVersion(long schemaVersion) => schemaVersion == 6 ? 4 : 3;
 
     /// <summary>
-    /// Normalized schema fingerprints from Medal 2643.583.1 and 2649.702.1.
+    /// Normalized schema fingerprints from Medal 2643.583.1, 2649.702.1 and 2650.738.1.
     /// </summary>
-    public static IReadOnlyList<string> SupportedFingerprints { get; } = [Version4Fingerprint, Version5Fingerprint];
+    public static IReadOnlyList<string> SupportedFingerprints { get; } = [Version4Fingerprint, Version5Fingerprint, Version6Fingerprint];
 
     public static bool IsSupported(long version, string fingerprint) => Rank(version, fingerprint) >= 0;
 
     /// <summary>
-    /// A reviewed Medal migration that only appends nullable <c>contents</c> columns with no default.
-    /// Such a step is reversible for a PC whose Medal is still one step behind: it stores the rows
-    /// without those columns and publishes them back from the shared generation (<see cref="Lift"/>).
-    /// A Medal migration of any other shape needs its own reviewed adapter.
+    /// A reviewed Medal migration and the nullable <c>contents</c> columns it appends.
+    /// Schema 6 adds local indexes and derived tag tables, with the shared columns intact.
     /// </summary>
     private sealed record AddedColumns(long Version, string Fingerprint, IReadOnlyList<string> Columns);
 
@@ -50,6 +49,7 @@ internal static partial class MedalSchema
     [
         new(4, Version4Fingerprint, []),
         new(5, Version5Fingerprint, [StoryboardPath]),
+        new(6, Version6Fingerprint, []),
     ];
 
     private static int Rank(long version, string fingerprint)
@@ -75,9 +75,13 @@ internal static partial class MedalSchema
 
         var contents = snapshot.Table("contents");
         TableSnapshot converted;
-        if (to > from)
+        var added = Schemas.Skip(Math.Min(from, to) + 1).Take(Math.Abs(to - from)).SelectMany(s => s.Columns).ToArray();
+        if (added.Length == 0)
         {
-            var added = Schemas.Skip(from + 1).Take(to - from).SelectMany(s => s.Columns).ToArray();
+            converted = contents;
+        }
+        else if (to > from)
+        {
             converted = contents with
             {
                 Columns = [.. contents.Columns, .. added],
@@ -86,15 +90,44 @@ internal static partial class MedalSchema
         }
         else
         {
-            int dropped = Schemas.Skip(to + 1).Take(from - to).Sum(s => s.Columns.Count);
             converted = contents with
             {
-                Columns = contents.Columns.SkipLast(dropped).ToArray(),
-                Rows = contents.Rows.Select(row => (IReadOnlyList<Cell?>)row.SkipLast(dropped).ToArray()).ToArray(),
+                Columns = contents.Columns.SkipLast(added.Length).ToArray(),
+                Rows = contents.Rows.Select(row => (IReadOnlyList<Cell?>)row.SkipLast(added.Length).ToArray()).ToArray(),
             };
         }
         return LibrarySnapshot.Create(snapshot.AccountId, targetVersion, targetFingerprint,
-            [converted, snapshot.Table("deleted_contents"), snapshot.Table("content_counts")]);
+            [converted, snapshot.Table("deleted_contents"), ConvertCounterDefinitions(snapshot, targetVersion)]);
+    }
+
+    public static bool HasExpectedCounterDefinitions(LibrarySnapshot snapshot, long schemaVersion)
+    {
+        var counts = snapshot.Table("content_counts");
+        int key = counts.ColumnIndex("key");
+        int count = counts.ColumnIndex("count");
+        var definitions = counts.Rows.SingleOrDefault(row => TableSnapshot.Text(row[key]) == DefinitionsVersionKey);
+        return definitions?[count] is IntegerCell number && number.Value == ExpectedDefinitionsVersion(schemaVersion);
+    }
+
+    private static TableSnapshot ConvertCounterDefinitions(LibrarySnapshot snapshot, long targetVersion)
+    {
+        var counts = snapshot.Table("content_counts");
+        long target = ExpectedDefinitionsVersion(targetVersion);
+        if (ExpectedDefinitionsVersion(snapshot.SchemaVersion) == target) return counts;
+        if (!HasExpectedCounterDefinitions(snapshot, snapshot.SchemaVersion))
+            throw new IncompatibleLibraryException("The snapshot's counter definitions version is missing or unsupported.");
+
+        // Schema 6 keeps the existing counters and adds separate local tag indexes.
+        int key = counts.ColumnIndex("key");
+        int count = counts.ColumnIndex("count");
+        var rows = counts.Rows.Select(row =>
+        {
+            if (TableSnapshot.Text(row[key]) != DefinitionsVersionKey) return row;
+            var updated = row.ToArray();
+            updated[count] = IntegerCell.Of(target);
+            return updated;
+        }).ToArray();
+        return counts with { Rows = rows };
     }
 
     /// <summary>
@@ -106,7 +139,9 @@ internal static partial class MedalSchema
     {
         int localRank = Rank(local.SchemaVersion, local.SchemaFingerprint);
         int basisRank = Rank(basisVersion, basisFingerprint);
-        if (localRank < 0 || basisRank < 0 || localRank > basisRank) return false;
+        if (localRank < 0 || basisRank < 0) return false;
+        if (local.SchemaVersion == 6 && basisVersion == 5) return true;
+        if (localRank > basisRank) return false;
         if (localRank < basisRank) return true;
         var contents = local.Table("contents");
         return Schemas.Skip(1).Take(localRank).SelectMany(s => s.Columns)
@@ -129,7 +164,8 @@ internal static partial class MedalSchema
     /// after a checkpoint whose values the new Medal has started to reproduce.
     /// </para>
     /// Nothing is lost when a lagging PC publishes, and an unchanged library lifts to exactly
-    /// <paramref name="basis"/>. A local schema newer than the basis is returned as is.
+    /// <paramref name="basis"/>. Schema 6 can also publish in schema 5 because it
+    /// adds only local, derived data. Other newer schemas publish as themselves.
     /// </summary>
     /// <summary>The columns <see cref="ConvertSnapshot"/> drops when it fits <paramref name="snapshot"/> to an older schema.</summary>
     public static IReadOnlyList<string> DroppedColumns(LibrarySnapshot snapshot, long targetVersion, string targetFingerprint)
@@ -143,7 +179,15 @@ internal static partial class MedalSchema
     {
         int localRank = Rank(local.SchemaVersion, local.SchemaFingerprint);
         int basisRank = Rank(basis.SchemaVersion, basis.SchemaFingerprint);
-        if (localRank < 0 || basisRank < 0 || localRank > basisRank || local.AccountId != basis.AccountId) return local;
+        if (localRank < 0 || basisRank < 0 || local.AccountId != basis.AccountId) return local;
+        if (local.SchemaVersion == 6 && basis.SchemaVersion < 6)
+        {
+            // Keep existing libraries readable by older Medal Sync builds. Schema 5
+            // stores every shared field, including storyboards added after schema 4.
+            local = ConvertSnapshot(local, 5, Version5Fingerprint);
+            localRank = Rank(local.SchemaVersion, local.SchemaFingerprint);
+        }
+        if (localRank > basisRank) return local;
 
         var lifted = ConvertSnapshot(local, basis.SchemaVersion, basis.SchemaFingerprint);
         var contents = lifted.Table("contents");
@@ -176,9 +220,11 @@ internal static partial class MedalSchema
             [contents with { Rows = rows }, lifted.Table("deleted_contents"), lifted.Table("content_counts")]);
     }
 
-    /// <summary>Proves an upgraded local library still matches older history when all new cells are null.</summary>
+    /// <summary>Proves an upgraded local library still matches schema 4 history when all storyboards are null.</summary>
     public static string? PreviousSnapshotDigest(LibrarySnapshot snapshot)
     {
+        if ((snapshot.SchemaVersion, snapshot.SchemaFingerprint) is (6, Version6Fingerprint))
+            snapshot = ConvertSnapshot(snapshot, 5, Version5Fingerprint);
         if ((snapshot.SchemaVersion, snapshot.SchemaFingerprint) is not (5, Version5Fingerprint)) return null;
         var contents = snapshot.Table("contents");
         if (contents.Columns[^1] != StoryboardPath || contents.Rows.Any(row => row[^1] is not null)) return null;
