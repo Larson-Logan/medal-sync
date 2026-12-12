@@ -23,8 +23,8 @@ internal sealed record AscentSyncConfig(int Format, string LibraryId, string Loc
     public int? SettleSeconds { get; init; }
 
     /// <summary>
-    /// When true, Ascent replaces Medal on this PC: signing in to Windows starts only the Medal Sync status app, not Medal.
-    /// The Medal Library shortcut still opens Medal through Medal Sync when asked.
+    /// When true, Ascent replaces Medal on this PC: signing in to Windows starts the Medal Sync status app and Ascent
+    /// (<see cref="AscentApp"/>), not Medal. The Medal Library shortcut still opens Medal through Medal Sync when asked.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReplacesMedal { get; init; }

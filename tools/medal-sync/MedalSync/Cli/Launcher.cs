@@ -162,10 +162,12 @@ internal static partial class Launcher
             SetupMaintenance.RequireNotRunning();
             if (request.AtSignIn && AscentReplacesMedal(LocalState.ForCurrentUser()) && !LocalSessionRetained(LocalState.ForCurrentUser()))
             {
-                // Ascent starts itself at sign-in; Medal Sync only keeps its files moving. Medal is not opened.
+                // Medal is not opened. The status app keeps Ascent's files moving, and Ascent is started here as Medal
+                // was, unless Ascent's own startup entry already starts it.
                 var signInLog = new RotatingLog(LocalState.ForCurrentUser().LogDirectory);
-                signInLog.Write("launcher: invoked at sign-in; Ascent replaces Medal on this PC, so only the status app starts");
+                signInLog.Write("launcher: invoked at sign-in; Ascent replaces Medal on this PC, so Medal is not opened");
                 StartStatusApp(signInLog);
+                StartAscent(signInLog);
                 return 0;
             }
             medal = new MedalProcess(MedalEnvironment.Locate());
@@ -213,6 +215,27 @@ internal static partial class Launcher
             Process.Start(start)?.Dispose();
         }
         catch (System.ComponentModel.Win32Exception) { log.Write("launcher: status view could not be started; supervision continues"); }
+    }
+
+    /// <summary>A failure to start Ascent is logged and never interrupts sign-in.</summary>
+    [SupportedOSPlatform("windows")]
+    private static void StartAscent(RotatingLog log)
+    {
+        try
+        {
+            log.Write(Ascent.AscentApp.AtSignInForCurrentUser() switch
+            {
+                Ascent.AscentSignInStart.Started => "launcher: started Ascent",
+                Ascent.AscentSignInStart.AlreadyRunning => "launcher: Ascent is already running",
+                Ascent.AscentSignInStart.StartsItself => "launcher: Ascent's own startup entry starts it",
+                _ => "launcher: Ascent is not installed, so it was not started",
+            });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException
+            or System.Security.SecurityException or InvalidOperationException)
+        {
+            log.Write($"launcher: Ascent could not be started: {ex.Message}");
+        }
     }
 
     /// <summary>

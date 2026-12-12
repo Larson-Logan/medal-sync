@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- In Ascent mode with `--replaces-medal`, signing in to Windows now starts Ascent through Medal Sync, as it started Medal before. Until now sign-in started only the status app and assumed Ascent would start itself, so Ascent stayed closed whenever its own startup entry was off in Settings > Apps > Startup. Medal Sync starts it only when it is not already running and its own entry is not on, with Ascent's own settings, such as opening minimized. See [Ascent mode](docs/ascent.md).
+
 ## 1.8.0 — 2026-12-12
 
 - Betas now carry the version they lead up to. Once `dev` holds a new feature, its betas are numbered for the next minor release, such as 1.8.0.00-beta.1, instead of a hotfix of the last release that could never ship, such as 1.7.0.01-beta.8. PCs with `betaUpdates` are offered the renumbered betas as usual, because they sort after the old ones.
