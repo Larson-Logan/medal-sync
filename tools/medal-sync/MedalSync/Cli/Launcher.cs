@@ -160,6 +160,14 @@ internal static partial class Launcher
             request = Parse(args);
             if (CheckConfiguration(request, LocalState.ForCurrentUser(), ui, configure) is { } setupResult) return setupResult;
             SetupMaintenance.RequireNotRunning();
+            if (request.AtSignIn && AscentReplacesMedal(LocalState.ForCurrentUser()) && !LocalSessionRetained(LocalState.ForCurrentUser()))
+            {
+                // Ascent starts itself at sign-in; Medal Sync only keeps its files moving. Medal is not opened.
+                var signInLog = new RotatingLog(LocalState.ForCurrentUser().LogDirectory);
+                signInLog.Write("launcher: invoked at sign-in; Ascent replaces Medal on this PC, so only the status app starts");
+                StartStatusApp(signInLog);
+                return 0;
+            }
             medal = new MedalProcess(MedalEnvironment.Locate());
         }
         catch (Exception ex) when (ex is UsageException or MedalSyncException)
@@ -171,15 +179,7 @@ internal static partial class Launcher
         // Record entry before loading the share: this distinguishes a failed
         // sign-in attempt from Windows never invoking the startup entry.
         log.Write(request.AtSignIn ? "launcher: invoked at sign-in" : "launcher: invoked manually");
-        // The tray owns no session or mount. It can exit/reconnect without affecting this supervisor.
-        try
-        {
-            var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, StartupEntries.LauncherFile))
-                { UseShellExecute = false, CreateNoWindow = true };
-            start.ArgumentList.Add("--tray");
-            Process.Start(start)?.Dispose();
-        }
-        catch (System.ComponentModel.Win32Exception) { log.Write("launcher: status view could not be started; supervision continues"); }
+        StartStatusApp(log);
         if (HandleExistingSession(request, medal.IsRunning(), SessionCommands.AnotherInstanceRunning(), medal.Open, ui) is { } existingResult)
             return existingResult;
         ReleaseUpdate.NotifyAtLaunch(ui.Notify);
@@ -200,6 +200,36 @@ internal static partial class Launcher
         if (reviewDeclined || handoff.Settled) return 3;
         if (Outcome(code, output.ToString(), error.ToString()) is { } message) ShowOutcome(ui, message, () => medal.IsRunning());
         return code;
+    }
+
+    /// <summary>The tray owns no session or mount. It can exit/reconnect without affecting a supervisor.</summary>
+    private static void StartStatusApp(RotatingLog log)
+    {
+        try
+        {
+            var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, StartupEntries.LauncherFile))
+                { UseShellExecute = false, CreateNoWindow = true };
+            start.ArgumentList.Add("--tray");
+            Process.Start(start)?.Dispose();
+        }
+        catch (System.ComponentModel.Win32Exception) { log.Write("launcher: status view could not be started; supervision continues"); }
+    }
+
+    /// <summary>
+    /// True when Ascent mode says Ascent replaces Medal here. An unreadable <c>ascent.json</c> counts as false, so sign-in
+    /// falls back to the long-standing behavior instead of failing silently.
+    /// </summary>
+    internal static bool LocalSessionRetained(LocalState state)
+    {
+        // The same evidence setup uses: an interrupted Medal session is finished at sign-in as before, even in Ascent mode.
+        string sessions = Path.Combine(state.Root, "sessions");
+        return Directory.Exists(sessions) && Directory.EnumerateFiles(sessions, "*.json").Any();
+    }
+
+    internal static bool AscentReplacesMedal(LocalState state)
+    {
+        try { return Ascent.AscentSyncConfig.TryLoad(state)?.ReplacesMedal == true; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or MedalSyncException) { return false; }
     }
 
     /// <summary>

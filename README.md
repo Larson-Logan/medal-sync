@@ -17,6 +17,7 @@ keeps its own Medal login and recording settings.
 [Getting started](docs/getting-started.md) ·
 [Storage guide](docs/storage.md) ·
 [Commands](docs/commands.md) ·
+[Ascent mode](docs/ascent.md) ·
 [Configuration](docs/configuration.md) ·
 [Get help](SUPPORT.md)
 
