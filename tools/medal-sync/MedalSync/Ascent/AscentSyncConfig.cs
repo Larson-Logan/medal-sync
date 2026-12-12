@@ -29,6 +29,8 @@ internal sealed record AscentSyncConfig(int Format, string LibraryId, string Loc
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReplacesMedal { get; init; }
 
+    /// <summary>Computed from <see cref="SettleSeconds"/>; never saved, so the file holds only what the user set.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public TimeSpan Settle => TimeSpan.FromSeconds(SettleSeconds ?? DefaultSettleSeconds);
 
     public static string PathIn(LocalState state) => Path.Combine(state.Root, FileName);

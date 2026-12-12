@@ -265,6 +265,21 @@ public sealed class AscentSyncTests : IDisposable
     }
 
     [Fact]
+    public void SavedConfigurationHoldsOnlyWhatWasSet()
+    {
+        var config = new AscentSyncConfig(AscentSyncConfig.CurrentFormat, Library, LocalA, Server) { ReplacesMedal = true };
+        string json = System.Text.Encoding.UTF8.GetString(Json.Serialize(config));
+        Assert.DoesNotContain("settle", json, StringComparison.OrdinalIgnoreCase);
+        string path = _fixture.PathFor("ascent.json");
+        File.WriteAllText(path, json);
+        var loaded = AscentSyncConfig.Load(path);
+        Assert.True(loaded.ReplacesMedal);
+        Assert.Equal(TimeSpan.FromSeconds(AscentSyncConfig.DefaultSettleSeconds), loaded.Settle);
+        File.WriteAllText(path, json.Replace("\"replacesMedal\"", "\"settleSeconds\": 300, \"replacesMedal\""));
+        Assert.Equal(TimeSpan.FromMinutes(5), AscentSyncConfig.Load(path).Settle);
+    }
+
+    [Fact]
     public void AnUnreadableAscentConfigurationKeepsTheOldSignInBehavior()
     {
         var state = new LocalState(_fixture.PathFor("broken"));
