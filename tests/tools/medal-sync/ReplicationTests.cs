@@ -92,7 +92,8 @@ public sealed class ReplicationTests : IDisposable
         var copy = ReplicationPlan.Arguments("copy", "source", "dest", "list", "config", versionDirectory: "dest/.medal-sync-history/attempt");
         Assert.Contains("--backup-dir", copy);
         Assert.DoesNotContain("--immutable", copy);
-        Assert.Contains("--checksum", copy);
+        Assert.Contains("--checksum", copy); // A same-size conflict is versioned and replaced, not left for check to refuse.
+        Assert.DoesNotContain("--size-only", copy);
         var check = ReplicationPlan.Arguments("check", "source", "dest", "list", "config", versionDirectory: "dest/.medal-sync-history/attempt");
         Assert.Contains("--download", check);
         Assert.DoesNotContain("--backup-dir", check);
@@ -124,6 +125,10 @@ public sealed class ReplicationTests : IDisposable
         var copy = ReplicationPlan.Arguments("copy", @"E:\Clips", "onedrive:MedalSync/id", "list", "credentials");
         Assert.Contains("--files-from-raw", copy);
         Assert.Contains("--immutable", copy);
+        // Copy matches existing files by size instead of hashing every file on both sides; the following
+        // check --download reads the bytes, and a same-size difference fails there.
+        Assert.Contains("--size-only", copy);
+        Assert.DoesNotContain("--checksum", copy);
         Assert.DoesNotContain("sync", copy);
         var check = ReplicationPlan.Arguments("check", @"E:\Clips", "onedrive:MedalSync/id", "list", "credentials");
         Assert.Contains("--download", check);
@@ -278,6 +283,35 @@ public sealed class ReplicationTests : IDisposable
         Assert.True(File.Exists(config.MountedCapture.Append("clip.mp4").Display));
         Assert.False(File.Exists(Path.Combine(state.Root, "replication", "last-verified.json")));
         Assert.Empty(Directory.GetFiles(state.Root, "replication-*.txt"));
+    }
+
+    [Fact]
+    public void OnlyARealDestinationDifferenceMakesTheNextFinishReadBackEverything()
+    {
+        var config = SyntheticStorage();
+        config = config with { Replication = config.Replication! with { FullVerifyEveryHandoffs = 10 } };
+        Directory.CreateDirectory(config.MountedCapture.Display);
+        File.Copy(config.ServerCapture.Append(MedalSyncConfig.StorageMarker).Display, config.MountedCapture.Append(MedalSyncConfig.StorageMarker).Display);
+        File.WriteAllText(config.MountedCapture.Append("clip.mp4").Display, "synthetic media bytes");
+        var state = new LocalState(_fixture.PathFor("state"));
+        string db = _fixture.CreateLibrary("source");
+        MedalFixture.AddContent(db, "a", video: @"M:\Clips\clip.mp4");
+        var snapshot = LibraryDatabase.ReadSnapshot(db, MedalFixture.AccountId);
+        Exception? sizeCheck = null;
+        var replication = new StorageReplication(config, state, () => { }, arguments =>
+        {
+            if (sizeCheck is not null && arguments.Contains("--size-only") && arguments[0] == "check") throw sizeCheck;
+        });
+        Assert.Equal(1, replication.Publish(snapshot).ReadBackFiles); // First pass is full.
+        Assert.Equal(0, replication.Publish(snapshot).ReadBackFiles);
+        sizeCheck = new RcloneFailedException("Synthetic offline primary", 1, hints: RcloneHints.Network, command: "check");
+        Assert.Throws<StorageOfflineException>(() => replication.Publish(snapshot));
+        sizeCheck = null;
+        Assert.Equal(0, replication.Publish(snapshot).ReadBackFiles); // An outage keeps the evidence.
+        sizeCheck = new RcloneFailedException("Synthetic missing destination file", 1, command: "check");
+        Assert.Throws<StorageActionRequiredException>(() => replication.Publish(snapshot));
+        sizeCheck = null;
+        Assert.Equal(1, replication.Publish(snapshot).ReadBackFiles); // A real difference copies and reads back everything.
     }
 
     [Fact]
@@ -448,6 +482,44 @@ public sealed class ReplicationTests : IDisposable
     }
 
     [Fact]
+    public void ReadyRetryOnlyAppliesThePlannedTargetsEvenIfMoreBecomePending()
+    {
+        var (original, state, snapshot) = WithReplica(required: false);
+        var config = original with { Replication = original.Replication! with {
+            Targets = [new("cloud", "onedrive:MedalSync"), new("second", "other:MedalSync")] } };
+        Defer(config, state);
+        var store = ReadyStore(config, snapshot);
+        List<IReadOnlyList<string>> commands = [];
+        var retry = new ReadyReplicaRetry(config, state, store, () => { }, commands.Add);
+        var plan = retry.Plan("CLOUD");
+        StorageReplication.MarkPending(state, config.LibraryId, "second", DateTimeOffset.UtcNow);
+        var later = StorageReplication.Pending(state, config.LibraryId).Single(p => p.Name == "second");
+
+        Assert.Empty(retry.Apply(plan).Deferred);
+        Assert.Equal(["copy", "check"], commands.Select(c => c[0]));
+        Assert.All(commands, c => Assert.StartsWith("onedrive:", c[2]));
+        Assert.Equal(later, Assert.Single(StorageReplication.Pending(state, config.LibraryId)));
+    }
+
+    [Fact]
+    public void InterruptedFinishPreservesUnattemptedReplicaEvidenceAcrossCasingChanges()
+    {
+        var (original, state, snapshot) = WithReplica(required: false);
+        Defer(original, state);
+        var pending = Assert.Single(StorageReplication.Pending(state, original.LibraryId));
+        var config = original with { Replication = original.Replication! with {
+            Targets = [new("first", "other:MedalSync"), new("Cloud", "onedrive:MedalSync")] } };
+        var replication = new StorageReplication(config, state, () => { }, args =>
+        {
+            if (args[2].StartsWith("onedrive:", StringComparison.Ordinal))
+                throw new OperationCanceledException();
+        });
+
+        Assert.Throws<OperationCanceledException>(() => replication.Publish(snapshot));
+        Assert.Equal(pending, Assert.Single(StorageReplication.Pending(state, config.LibraryId)));
+    }
+
+    [Fact]
     public void ReadyRetryLeavesOfflineTargetPendingAndLaterClearsIt()
     {
         var (config, state, snapshot) = WithReplica(required: false);
@@ -563,7 +635,12 @@ public sealed class ReplicationTests : IDisposable
         var (config, state, snapshot) = WithReplica(required: false);
         var primary = new OfflinePrimary { Offline = false };
         List<string> commands = [];
-        var replication = new StorageReplication(config, state, () => { }, arguments => commands.Add(arguments[0]), primary: primary);
+        var replication = new StorageReplication(config, state, () => { }, arguments =>
+        {
+            commands.Add(arguments[0]);
+            if (arguments[0] == "copy")
+                File.Copy(Path.Combine(arguments[1], "clip.mp4"), Path.Combine(arguments[2], "clip.mp4"));
+        }, primary: primary);
         replication.Prepare(snapshot); // The new primary is empty; the only copy is local and uploads at finish.
         Assert.Empty(commands);
         File.Delete(config.MountedCapture.Append("clip.mp4").Display);

@@ -204,6 +204,17 @@ Read [recovery rules](getting-started.md#recovery-rules) before using these.
 | `relocate --from DIR [--config FILE] [--apply]` | Copies library files left outside the capture folder, verifies them and repoints the library. Missing optional overlays are reported in the preview and their paths are cleared on apply. The originals and a database backup are kept. With cloud mode, relocate to the persistent local copy before initializing its journal. |
 | `abandon --session ID --reason TEXT [--apply]` | Gives up a session whose PC is lost and returns the library to the last published generation. Unpublished clips stay on that PC and must be reconciled by hand. |
 
+## Ascent mode
+
+For PCs that record with Ascent instead of Medal. See [Ascent mode](ascent.md).
+
+| Command | What it does |
+| --- | --- |
+| `ascent init --local-root DIR --remote PATH [--replaces-medal] [--apply]` | Sets up Ascent mode on this PC, creating a new library in the server folder or joining the one it holds. `--replaces-medal` stops Medal opening at sign-in. |
+| `ascent status` | Shows what a sync would copy and what waits for review. |
+| `ascent sync [--apply] [--when-quiet]` | Copies new clip files both ways, verified. Never deletes or overwrites. |
+| `ascent removals --out FILE` / `--in FILE --apply [--restore]` | Reviews and applies removals: remaining copies go to `.medal-sync-trash`, or are copied back. |
+
 ## Test mounting before using live data
 
 | Command | What it does |

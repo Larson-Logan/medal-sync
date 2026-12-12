@@ -39,6 +39,66 @@ public sealed class ConfigurationReviewTests : IDisposable
         Assert.Equal(new[] { State.ConfigPath }, Directory.GetFiles(State.Root));
     }
 
+    private static MedalSyncConfig WithLocalCopy(string copy) => new MedalSyncConfig(1, "0123456789abcdef0123456789abcdef", "12345",
+        @"\\server\Data\AppData\MedalSync", @"\\server\Data\Media\Videos", @"M:\Clips", @"E:\Cache", @"C:\Programs\rclone.exe",
+        new(5, 20, 20, 300, 30, 1000, 2, 53684) { BandwidthLimitMiB = 1000 }, 4, [new SyncExclusion("media", "/Videos/Clips")])
+    {
+        Replication = new ReplicationConfig(copy, null, []),
+        BetaUpdates = true,
+    };
+
+    [Fact]
+    public void ConfigFileOmitsComputedValuesAndKeepsEverySetting()
+    {
+        var config = WithLocalCopy(@"D:\Medal") with { DeviceLabel = "Desk PC", KeepAwakeWhileFinishing = false };
+        config = config with { Replication = config.Replication! with { FullVerifyEveryHandoffs = 50, PrefetchWhileIdle = false } };
+
+        byte[] bytes = ConfigFile.Serialize(config);
+
+        using var document = System.Text.Json.JsonDocument.Parse(bytes);
+        var names = document.RootElement.EnumerateObject().Select(p => p.Name).ToList();
+        foreach (string computed in new[] { "mountRemote", "primaryIsRclone", "primaryCapture", "mountedCapture", "capture",
+            "driveRoot", "libraryCoordinationDirectory", "expandedRclonePath" })
+            Assert.DoesNotContain(computed, names);
+        Assert.Equal(@"D:\Medal", document.RootElement.GetProperty("replication").GetProperty("localCopyRoot").GetString());
+        // Every setting survives the round trip; only the computed values are gone.
+        var loaded = Json.Deserialize<MedalSyncConfig>(bytes, "config");
+        Assert.Equal(Json.Serialize(config), Json.Serialize(loaded));
+    }
+
+    [Theory]
+    [InlineData("Clips", "inside")]
+    [InlineData("..", "above")]
+    public void ALocalCopyInsideOrAboveTheCurrentOneIsRefused(string relative, string word)
+    {
+        string copy = _fixture.PathFor("disk", "Medal");
+        Directory.CreateDirectory(Path.Combine(copy, "Clips", "Clips")); // The collection behind M:\Clips.
+        Directory.CreateDirectory(State.Root);
+        var existing = WithLocalCopy(copy);
+        File.WriteAllBytes(State.ConfigPath, ConfigFile.Serialize(existing));
+        string chosen = Path.GetFullPath(Path.Combine(copy, relative));
+
+        var refused = Assert.Throws<UnsafeOperationException>(() =>
+            ConfigurationReview.Prepare(State, WithLocalCopy(chosen), false, ValidEnvironment));
+
+        Assert.Contains(word, refused.Message, StringComparison.Ordinal);
+        Assert.Contains(Path.Combine(copy, "Clips"), refused.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(ConfigFile.Serialize(existing), File.ReadAllBytes(State.ConfigPath));
+    }
+
+    [Fact]
+    public void ALocalCopyElsewhereOrBeforeAnyClipsCanStillBeChosen()
+    {
+        string copy = _fixture.PathFor("disk", "Medal");
+        Directory.CreateDirectory(State.Root);
+        File.WriteAllBytes(State.ConfigPath, ConfigFile.Serialize(WithLocalCopy(copy)));
+
+        // Nothing is in the current copy yet, so a nested choice cannot hide clips.
+        Assert.NotNull(ConfigurationReview.Prepare(State, WithLocalCopy(Path.Combine(copy, "Clips")), false, ValidEnvironment));
+        Directory.CreateDirectory(Path.Combine(copy, "Clips"));
+        Assert.NotNull(ConfigurationReview.Prepare(State, WithLocalCopy(_fixture.PathFor("other", "Copy")), false, ValidEnvironment));
+    }
+
     [Fact]
     public void ExistingConfigurationHasAVerifiedBackupAndRetainsItsDeviceIdentity()
     {

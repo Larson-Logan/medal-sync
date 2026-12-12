@@ -31,11 +31,16 @@ function Assert-MedalBuildVersion([string]$Version) {
 }
 
 function Get-MedalBuildVersion([string]$Root) {
-    # VersionPrefix from Directory.Build.props plus the hotfix counter, which the
-    # release workflow passes in the MedalReleaseRevision environment variable,
-    # and, for beta builds from dev, the MedalPrerelease label such as beta.3.
+    # VersionPrefix from Directory.Build.props, or the MedalVersionPrefix the
+    # release workflow planned, plus the hotfix counter, which it passes in the
+    # MedalReleaseRevision environment variable, and, for beta builds from dev,
+    # the MedalPrerelease label such as beta.3.
     $props = [xml](Get-Content -LiteralPath (Join-Path $Root 'Directory.Build.props') -Raw)
-    $prefix = $props.SelectSingleNode('/Project/PropertyGroup/VersionPrefix').InnerText
+    $prefix = $props.SelectSingleNode('/Project/PropertyGroup/VersionPrefix[not(@Condition)]').InnerText
+    if ($env:MedalVersionPrefix) {
+        if ($env:MedalVersionPrefix -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw "MedalVersionPrefix '$env:MedalVersionPrefix' must be MAJOR.MINOR.PATCH." }
+        $prefix = $env:MedalVersionPrefix
+    }
     $revision = if ($env:MedalReleaseRevision) { $env:MedalReleaseRevision } else { $props.SelectSingleNode('/Project/PropertyGroup/MedalReleaseRevision').InnerText }
     if ($revision -cnotmatch '^(0[0-9]|[1-9][0-9]+)$') { throw "MedalReleaseRevision '$revision' must be two or more digits, such as 00 or 01." }
     $version = "$prefix.$revision"

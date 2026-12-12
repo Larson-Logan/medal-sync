@@ -131,6 +131,13 @@ reaching the server.
 - **Cloud mode:** required. Medal records into this folder, and Medal Sync
   uploads it.
 
+The clip drive shows this folder itself, so `M:\Clips` is its `Clips`
+folder. Once it holds clips, keep the same folder: pick the folder that
+contains `Clips`, such as `D:\Medal`, not `D:\Medal\Clips`. The wizard refuses
+a folder inside or above the current local copy, which would make Medal look
+for every clip in the wrong place. To start a new copy, choose an empty folder
+elsewhere.
+
 ### Provider credential file and cloud sign-in
 
 The credential file is where rclone keeps your Google Drive, OneDrive or
@@ -276,8 +283,8 @@ cache. See the [storage guide](storage.md) for how each choice behaves.
 | `targets` | `[]` | At most 8 | Cloud copies; see below. |
 | `conflictPolicy` | `"STOP"` | `"STOP"` or `"VERSION"` | What to do when a destination already has a different file. `"STOP"` refuses; `"VERSION"` moves the old file into `.medal-sync-history/` first. See [verification, conflicts and recovery](storage.md#verification-conflicts-and-recovery). |
 | `timeoutMinutes` | `240` | 1 to 1440 | Time limit for each copy or verification command. |
-| `fullVerifyEveryHandoffs` | `1` | 1 to 100 | Verify all media bytes every N replication passes per destination. A due full check may run during idle; finish reuses that evidence once. Idle repeats do not consume the interval. Larger values opt into incremental checks between full passes. Retries outside idle also count as passes. |
-| `fullVerifyEveryDays` | `7` | 1 to 30 | Maximum age in days of a full verification when incremental checks are enabled. Missing, invalid or failed receipts always force a full pass sooner. |
+| `fullVerifyEveryHandoffs` | `50` | 1 to 100 | Verify all media bytes every N replication passes per destination. Between full passes, new or changed files are copied and byte-verified and unchanged files get a size check. A due full check may run during idle; finish reuses that evidence once. Idle repeats do not consume the interval. Set `1` to read every file back on every handoff. Retries outside idle also count as passes. |
+| `fullVerifyEveryDays` | `30` | 1 to 30 | Maximum age in days of a full verification. Missing, invalid or failed receipts always force a full pass sooner. |
 | `bandwidthLimitMiB` | `null` (unlimited at finish) | 1 to 10000 | Transfer limit in MiB/s for copies to rclone remotes at finish. Idle replication to any destination, including SMB, uses at most 2 MiB/s or this limit if lower. |
 | `prefetchWhileIdle` | Absent (on) | `true` or `false` | With `localCopyRoot`, an idle PC that does not own the library downloads clips another PC published into its local copy, so its next launch starts sooner. `false` turns it off. See [download new clips in the background](storage.md#download-new-clips-in-the-background). Omitted unless set; earlier versions refuse a file with this field. |
 | `credentialCheck` | `"WARN"` | `"WARN"` or `"REFUSE"` | What launch does when an rclone primary or a required target fails its sign-in check. `"WARN"` starts Medal with a notice; `"REFUSE"` keeps Medal closed and the library Ready. Optional targets and outages only ever produce a notice. See [check sign-in before recording](storage.md#check-sign-in-before-recording). |

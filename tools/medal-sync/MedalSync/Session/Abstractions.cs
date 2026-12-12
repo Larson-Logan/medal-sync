@@ -36,6 +36,12 @@ internal interface ILocalLibrary
 
     LibrarySnapshot Read();
 
+    /// <summary>
+    /// Columns of the shared library that the last restore had to drop because this PC's Medal
+    /// used an older schema. Their values come from the shared generation when this PC publishes.
+    /// </summary>
+    IReadOnlyCollection<string> DroppedColumns() => [];
+
     /// <summary>Whether the local DB is an exact device-specific projection of the supplied shared snapshot.</summary>
     bool MatchesLocalProjection(LibrarySnapshot snapshot) => false;
 

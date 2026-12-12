@@ -48,6 +48,7 @@ try {
         Invoke-Checked python @('tests/test_doc_links.py')
         Invoke-Checked python @('tests/test_branch_cleanup.py')
         Invoke-Checked python @('tests/test_release_pipeline.py')
+        Invoke-Checked python @('tests/test_release_plan.py')
         Invoke-Checked python @('tests/test_promotion_check.py')
         Invoke-Checked python @('tests/test_prepare_release.py')
         Invoke-Checked python @('tests/test_winget_manifest.py')

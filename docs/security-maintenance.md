@@ -80,7 +80,7 @@ to repository administrators.
 The **release tags** ruleset restricts creation, updates and deletion of
 `refs/tags/v*` to repository administrators and the `medal-sync-release`
 GitHub App, which the release workflow uses to publish a release for every
-merge to `main`. Rulesets cannot exempt `github-actions[bot]`, and GitHub
+merge to `main` and a beta for every merge to `dev`. Rulesets cannot exempt `github-actions[bot]`, and GitHub
 accepts the app as a bypass actor only while it is installed on this
 repository, so install it before running the ruleset script. Release planning
 uses a contents-write workflow token to see drafts. The publish step uses a

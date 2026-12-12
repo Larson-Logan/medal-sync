@@ -1,6 +1,6 @@
 # Medal Sync
 
-[![Dev build](https://github.com/Larson-Logan/medal-sync/actions/workflows/beta.yml/badge.svg?branch=dev)](https://github.com/Larson-Logan/medal-sync/actions/workflows/beta.yml)
+[![Dev build](https://github.com/Larson-Logan/medal-sync/actions/workflows/release.yml/badge.svg?branch=dev)](https://github.com/Larson-Logan/medal-sync/actions/workflows/release.yml?query=branch%3Adev)
 [![Latest release](https://img.shields.io/github/v/release/Larson-Logan/medal-sync?label=release)](https://github.com/Larson-Logan/medal-sync/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -17,6 +17,7 @@ keeps its own Medal login and recording settings.
 [Getting started](docs/getting-started.md) ·
 [Storage guide](docs/storage.md) ·
 [Commands](docs/commands.md) ·
+[Ascent mode](docs/ascent.md) ·
 [Configuration](docs/configuration.md) ·
 [Get help](SUPPORT.md)
 

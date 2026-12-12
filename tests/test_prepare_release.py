@@ -5,8 +5,11 @@ import io
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,7 +33,9 @@ ENV = {**{k: v for k, v in os.environ.items() if k not in ('GITHUB_ACTIONS', 'GI
        'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
 
 
-class PrepareReleaseTests(unittest.TestCase):
+class ReleaseFixture(unittest.TestCase):
+    """A disposable clone whose dev has work that main does not."""
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='prepare-release-')
         self.addCleanup(temporary.cleanup)
@@ -77,6 +82,7 @@ class PrepareReleaseTests(unittest.TestCase):
         self.commit('release: prepare')
         return promotion.check(str(self.root), 'main', 'dev')
 
+class PrepareReleaseTests(ReleaseFixture):
     def test_a_feature_raises_minor_and_dates_the_changelog(self):
         self.commit('feat(sync): add a thing (#1)', entry='Add a thing.')
         self.commit('fix: repair a thing (#2)', entry='Repair a thing.')
@@ -199,6 +205,77 @@ class PrepareReleaseTests(unittest.TestCase):
                 prepare.main(['--root', str(self.root), '--date', date])
             self.assertIn('real date', stderr.getvalue())
             self.assertEqual(before, self.files())
+
+
+class OpenPullRequestTests(ReleaseFixture):
+    """--open-pr prepares the remote's dev in a temporary worktree, pushes it and opens the pull request."""
+
+    def setUp(self):
+        super().setUp()
+        self.commit('feat(sync): add a thing (#1)', entry='Add a thing.')
+        remote = tempfile.TemporaryDirectory(prefix='prepare-release-remote-')
+        self.addCleanup(remote.cleanup)
+        self.remote = Path(remote.name)
+        subprocess.run(['git', 'init', '-q', '--bare', str(self.remote)], env=ENV, check=True)
+        self.git('remote', 'add', 'origin', str(self.remote))
+        self.git('push', '-q', 'origin', 'main', 'dev', '--tags')
+        # The checkout it runs from is on another branch with local work, which must stay as it is.
+        self.git('checkout', '-q', 'main')
+        (self.root / 'local.txt').write_text('uncommitted work\n', encoding='utf-8')
+        self.calls = self.root.parent / (self.root.name + '-gh.txt')
+        self.addCleanup(lambda: self.calls.unlink(missing_ok=True))
+        fake = self.root.parent / (self.root.name + '-gh.py')
+        self.addCleanup(lambda: fake.unlink(missing_ok=True))
+        fake.write_text(textwrap.dedent(f'''\
+            import sys
+            with open({str(self.calls)!r}, 'w', encoding='utf-8') as handle:
+                handle.write('\\n'.join(sys.argv[1:]))
+            print('https://example.com/pull/7')
+        '''), encoding='utf-8')
+        patcher = patch.object(prepare, 'GH', [sys.executable, str(fake)])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # The script runs in this process and commits with its Git environment, which on a
+        # CI runner has no identity. Use the fixture's identity and ignore personal config.
+        identity = patch.dict(os.environ, {key: ENV[key] for key in ENV if key.startswith('GIT_')})
+        identity.start()
+        self.addCleanup(identity.stop)
+
+    def remote_file(self, ref, path):
+        return subprocess.run(['git', '--git-dir', str(self.remote), 'show', f'{ref}:{path}'], env=ENV,
+                              check=True, capture_output=True, text=True, encoding='utf-8').stdout
+
+    def test_pushes_the_prepared_branch_and_opens_its_pull_request(self):
+        before = self.files()
+        out = self.prepared('--open-pr')
+        self.assertIn('Opened https://example.com/pull/7', out)
+        self.assertIn('"Promote dev: 1.4.0"', out)
+        self.assertIn('<VersionPrefix>1.4.0</VersionPrefix>',
+                      self.remote_file('release/prepare-1.4.0', 'Directory.Build.props'))
+        self.assertIn('## 1.4.0 — 2026-11-20\n\n- Add a thing.',
+                      self.remote_file('release/prepare-1.4.0', 'CHANGELOG.md'))
+        subject = subprocess.run(['git', '--git-dir', str(self.remote), 'log', '-1', '--format=%s',
+                                  'release/prepare-1.4.0'], env=ENV, check=True, capture_output=True,
+                                 text=True).stdout.strip()
+        self.assertEqual('release: prepare 1.4.0', subject)
+        args = self.calls.read_text(encoding='utf-8').splitlines()
+        self.assertEqual(['pr', 'create', '--base', 'dev', '--head', 'release/prepare-1.4.0',
+                          '--title', 'release: prepare 1.4.0', '--body'], args[:9])
+        self.assertIn('- feat(sync): add a thing (#1)', args)
+        # The checkout it ran from is untouched, and the temporary worktree is gone.
+        self.assertEqual('main', self.git('branch', '--show-current').strip())
+        self.assertEqual(before, self.files())
+        self.assertTrue((self.root / 'local.txt').exists())
+        self.assertEqual(1, len(self.git('worktree', 'list').splitlines()))
+
+    def test_a_dry_run_pushes_nothing(self):
+        out = self.prepared('--open-pr', '--dry-run')
+        self.assertIn('Pull request title: release: prepare 1.4.0', out)
+        self.assertFalse(self.calls.exists())
+        branches = subprocess.run(['git', '--git-dir', str(self.remote), 'branch', '--list', 'release/*'],
+                                  env=ENV, check=True, capture_output=True, text=True).stdout
+        self.assertEqual('', branches.strip())
+        self.assertEqual(1, len(self.git('worktree', 'list').splitlines()))
 
 
 if __name__ == '__main__':

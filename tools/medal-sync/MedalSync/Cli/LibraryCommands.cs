@@ -59,7 +59,7 @@ internal static class LibraryCommands
         args.RequireAllUsed();
         var live = LibraryDatabase.ReadSnapshot(path, account);
         var snapshot = source is null ? live : LibrarySnapshot.FromCanonicalJson(File.ReadAllBytes(source));
-        snapshot = MedalSchema.UpgradeSnapshot(snapshot, live.SchemaVersion, live.SchemaFingerprint);
+        snapshot = MedalSchema.ConvertSnapshot(snapshot, live.SchemaVersion, live.SchemaFingerprint);
         string work = Path.Combine(Path.GetTempPath(), "medal-sync-dry-run-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try

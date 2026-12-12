@@ -10,12 +10,12 @@ namespace MedalSync.Cli;
 /// </summary>
 internal static class CommandRunner
 {
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--json", "--apply", "--restore", "--accept-library-changes", "--accept-unknown-media", "--replace-local-library", "--no-switch-request", "--help", "--new-library", "--spike", "--rollback", "--uninstall", "--to-cloud" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--json", "--apply", "--restore", "--accept-library-changes", "--accept-unknown-media", "--replace-local-library", "--no-switch-request", "--help", "--new-library", "--spike", "--rollback", "--uninstall", "--to-cloud", "--replaces-medal", "--when-quiet" };
     private static readonly HashSet<string> Valued = new(StringComparer.Ordinal)
     {
         "--out", "--in", "--db", "--checkpoint", "--session", "--reason", "--hours", "--free-gb", "--bitrate", "--reserve-gb", "--config", "--target",
         "--from", "--to", "--limit", "--before", "--wait-for-server", "--wait-for-handoff", "--state-root", "--medal-link",
-        "--local-copy-root", "--cloud-remote", "--rclone-config", "--provider",
+        "--local-copy-root", "--local-root", "--cloud-remote", "--rclone-config", "--provider",
         "--storage-mode", "--cloud-journal-id", "--device-label",
         "--replica-conflicts",
         "--grace-days", "--history-older-than", "--older-than", "--keep", "--keep-days",
@@ -96,6 +96,14 @@ internal static class CommandRunner
           promote --spike-config FILE --config FILE --server-ignore FILE [--apply]
                                                  Verify/rename stopped spike storage to production
           abandon --session ID --reason TEXT [--apply]   Give up a lost PC's session explicitly
+
+        Ascent mode (Ascent records the clips; Medal Sync copies the files between PCs):
+          ascent init --local-root DIR --remote PATH [--replaces-medal] [--apply]
+                                                 Preview/set up Ascent mode on this PC, joining the server folder's library
+          ascent status                          Show what a sync would copy and what awaits review
+          ascent sync [--apply] [--when-quiet]   Preview/copy new clip files both ways, verified; never deletes or overwrites
+          ascent removals --out FILE             Review clips removed on one side that are still on the other
+          ascent removals --in FILE --apply [--restore]  Move those remaining copies to trash, or copy them back
           spike start|status|stop --config FILE  Test mounting on a disposable '*spike*' remote
 
         See docs/getting-started.md and docs/storage.md before changing a live library.
@@ -183,6 +191,10 @@ internal static class CommandRunner
             "storage sign-in" => SignInCommands.Run(args, output),
             "replicate retry" => ReplicationCommands.Retry(args, output),
             "prefetch" => PrefetchCommands.Run(args, output),
+            "ascent init" => AscentCommands.Init(args, output),
+            "ascent status" => AscentCommands.Status(args, output),
+            "ascent sync" => AscentCommands.Sync(args, output),
+            "ascent removals" => AscentCommands.Removals(args, output),
             "replica verify" => ReplicaCommands.Verify(args, output),
             "replica history" => ReplicaCommands.History(args, output),
             "replica prune" => ReplicaCommands.Prune(args, output),

@@ -471,6 +471,42 @@ public sealed partial class SessionTests
     }
 
     [Fact]
+    public void Launch_PointsMedalBackAtTheClipDriveWhenItRecordsIntoTheLocalCopy()
+    {
+        // Medal opened without Medal Sync can be left recording into the local copy behind M:.
+        var pc = Computer(FirstPc, "first");
+        using (var connection = MedalFixture.Open(pc.Database))
+            MedalFixture.SetSetting(connection, "ClipFolder", System.Text.Json.JsonSerializer.Serialize(@"D:\Medal\Clips\"));
+        string backups = _fixture.PathFor("first", "backups");
+        var coordinator = new SessionCoordinator(_store,
+            new SqliteLocalLibrary(pc.Database, MedalFixture.AccountId, backups, _clock, @"M:\Clips"),
+            pc.Mount, pc.Medal, _assets, _clock,
+            new SessionOptions(FirstPc, WindowsPath.Parse(@"M:\Clips"), Versions, TimeSpan.FromSeconds(2), TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(10)));
+
+        var outcome = coordinator.Launch();
+
+        Assert.Equal(LaunchStatus.Started, outcome.Status);
+        var library = new SqliteLocalLibrary(pc.Database, MedalFixture.AccountId, backups, _clock);
+        Assert.Equal(@"M:\Clips\", library.CaptureFolder());
+        Assert.NotEmpty(DatabaseBackup.List(backups, MedalFixture.AccountId));
+    }
+
+    [Theory]
+    [InlineData("Server")]
+    [InlineData("Local")]
+    [InlineData("Cloud")]
+    public void RestoredCaptureFolder_IsTheClipDriveInEveryMode(string mode)
+    {
+        var config = new MedalSyncConfig(1, "lib", MedalFixture.AccountId, @"\\server\share\coord", @"\\server\share\Videos",
+            @"M:\Clips", @"E:\Cache", "rclone.exe", new MountConfig(5, 20, 20, 300, 30, 1000, 2, MountConfig.DefaultControlPort), 4, [])
+        { StorageMode = Enum.Parse<StorageMode>(mode) };
+
+        Assert.Equal(@"M:\Clips", config.RestoredCaptureFolder());
+        var direct = config with { Replication = new ReplicationConfig(@"D:\Medal", null, []) { RecordDirectly = true } };
+        Assert.Null(direct.RestoredCaptureFolder());
+    }
+
+    [Fact]
     public void Launch_FinishesThisPcsInterruptedSessionFirst()
     {
         var pc = Computer(FirstPc, "first");

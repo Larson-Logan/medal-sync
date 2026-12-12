@@ -14,7 +14,7 @@ sources:
   - id: recovery-rules
     resource: https://github.com/Larson-Logan/medal-sync/blob/dev/docs/getting-started.md
     title: Getting started, recovery rules
-generated: { by: "codex/gpt-6", at: "2026-11-21T23:15:53Z" }
+generated: { by: "claude-code/claude-opus-5-5", at: "2026-12-05T19:30:00Z" }
 status: draft
 ---
 
@@ -100,6 +100,18 @@ without one (`CompleteUnchanged`). If Medal is opened again before publishing,
 Finish reuses verification receipts only when the media match. The SSD cache
 and the session's Medal login are removed only after the generation commits;
 the login first moves to `finished-sessions/SESSION/` with a receipt.[^recovery-rules]
+
+# Detecting whether Medal runs
+
+`MedalProcess.IsRunning` (`Platform/MedalEnvironment.cs`) decides when Medal
+has exited, and finish's replication guard stops with "Medal reopened during
+replication" when it reports Medal again. A process counts as Medal when its
+name starts with `Medal`, `MedalEncoder` or `Update` and its executable is in
+Medal's install folder. A `Medal`-named process whose path cannot be read, such
+as one that exits during the scan, is assumed to be Medal. Medal Sync's own
+programs (`medal-sync`, `medal-sync-launch` and setup) share that prefix, so
+names starting with `medal-sync` are never Medal; otherwise a short-lived status
+or update check stopped finish while Medal was closed.[^session-code]
 
 # Keeping the PC awake
 

@@ -20,47 +20,30 @@ It fails when the promotion:
   has a date that does not exist, or an older section below it was prepared
   for a release that never shipped.
 
-The version is chosen as the release workflow chooses it: `.00` when the
-promotion changes VersionPrefix, otherwise one more than the highest hotfix
-counter tagged for it. Only the standard library is used.
+The version is chosen by scripts/release_plan.py, the same rules the release
+workflow uses: `.00` when the promotion changes VersionPrefix, otherwise one
+more than the highest hotfix counter tagged for it. Only the standard library
+is used.
 """
 import argparse
 import datetime
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-# The pull request title types; see .github/workflows/pull-request-title.yml.
-TYPES = 'feat|fix|perf|docs|ci|build|deps|refactor|test|chore|release|revert'
-TITLE = re.compile(rf'({TYPES})(\([a-z0-9._/-]+\))?(!)?: ')
-PREFIX = re.compile(r'<VersionPrefix>([^<]*)</VersionPrefix>')
-SEMVER = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)')
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# The version rules are shared with the release workflow and prepare-release.py.
+from release_plan import (  # noqa: E402
+    PREFIX, SEMVER, PlanError as PromotionError, git, newest_released, next_release, promoted_titles,
+    release_key, released_counters, text, version_errors, version_prefix)
+
 RELEASE_HEADING = re.compile(r'(\S+) — ([0-9]{4}-[0-9]{2}-[0-9]{2})')
-RELEASE_NAME = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.([0-9]{2,}))?')
 
-
-class PromotionError(Exception):
-    pass
-
-
-def git(root, *args):
-    # Tracked text and Git commit messages use UTF-8, including the changelog's
-    # em dash. The Windows locale can otherwise decode that heading as cp1252.
-    result = subprocess.run(['git', *args], cwd=root, capture_output=True, text=True, encoding='utf-8')
-    if result.returncode:
-        raise PromotionError(f'git {" ".join(args)} failed: {result.stderr.strip()}')
-    return result.stdout
-
-
-def version_prefix(root, rev):
-    match = PREFIX.search(git(root, 'show', f'{rev}:Directory.Build.props'))
-    value = match.group(1) if match else ''
-    if not SEMVER.fullmatch(value):
-        raise PromotionError(f"VersionPrefix '{value}' at {rev} is not MAJOR.MINOR.PATCH.")
-    return tuple(int(part) for part in value.split('.'))
+__all__ = ['PREFIX', 'SEMVER', 'PromotionError', 'RELEASE_HEADING', 'changelog_errors', 'check', 'git',
+           'is_date', 'newest_released', 'next_release', 'promoted_titles', 'release_key',
+           'released_counters', 'text', 'version_errors', 'version_prefix']
 
 
 def is_date(value):
@@ -72,82 +55,6 @@ def is_date(value):
     except ValueError:
         return False
     return True
-
-
-def text(version):
-    return '.'.join(str(part) for part in version)
-
-
-def released_counters(prefix, tags):
-    """Hotfix counters tagged for prefix. A three-part bridge tag counts as 00."""
-    stable = f'v{text(prefix)}'
-    for tag in tags:
-        if tag == stable:
-            yield 0
-        elif tag.startswith(stable + '.') and re.fullmatch(r'[0-9]{2,}', tag[len(stable) + 1:]):
-            yield int(tag[len(stable) + 1:])
-
-
-def release_key(name):
-    """A release name or tag version as (MAJOR, MINOR, PATCH, NN); three parts mean .00."""
-    match = RELEASE_NAME.fullmatch(name)
-    if not match:
-        return None
-    major, minor, patch, counter = match.groups()
-    return int(major), int(minor), int(patch), int(counter or 0)
-
-
-def newest_released(tags):
-    """The newest stable release tagged, or None. Betas never count."""
-    keys = [release_key(tag[1:]) for tag in tags if tag.startswith('v')]
-    return max((key for key in keys if key), default=None)
-
-
-def next_release(prefix, previous, tags):
-    """The release this promotion publishes, and the headings that name it."""
-    used = list(released_counters(prefix, tags))
-    if prefix != previous:
-        if used:
-            raise PromotionError(
-                f'VersionPrefix {text(prefix)} is already released. Raise it to a version '
-                'that has no release yet.')
-        counter = 0
-    else:
-        counter = max(used) + 1 if used else 0
-    version = f'{text(prefix)}.{counter:02d}'
-    # A new version's heading may leave out its .00, as 1.3.1 did.
-    names = (text(prefix), version) if counter == 0 else (version,)
-    return version, names
-
-
-def promoted_titles(root, main, dev):
-    """Typed commit subjects on dev that main does not have yet."""
-    log = git(root, 'log', '--no-merges', '--format=%s', f'{main}..{dev}')
-    for subject in log.splitlines():
-        match = TITLE.match(subject)
-        if match:
-            yield match.group(1), bool(match.group(3)), subject
-
-
-def version_errors(prefix, previous, titles):
-    """Reasons VersionPrefix is wrong, and the lowest version that would do."""
-    breaking = [subject for _, bang, subject in titles if bang]
-    features = [subject for kind, bang, subject in titles if kind == 'feat' and not bang]
-    if prefix < previous:
-        return [f'VersionPrefix {text(prefix)} is lower than {text(previous)} on main.'], previous
-    if breaking and prefix[0] <= previous[0]:
-        required = (previous[0] + 1, 0, 0)
-        return [f'This promotion includes breaking changes, so raise MAJOR: set VersionPrefix '
-                f'to {text(required)} on dev. Breaking:' + listed(breaking)], required
-    if features and prefix[:2] <= previous[:2]:
-        required = (previous[0], previous[1] + 1, 0)
-        return [f'This promotion includes new features, so raise MINOR: set VersionPrefix '
-                f'to {text(required)} on dev. Features:' + listed(features)], required
-    return [], prefix
-
-
-def listed(subjects):
-    return ''.join(f'\n  - {subject}' for subject in subjects)
 
 
 def changelog_errors(changelog, version, names, released=None):

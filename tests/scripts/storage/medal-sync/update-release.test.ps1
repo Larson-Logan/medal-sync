@@ -193,16 +193,20 @@ try {
 <Project>
   <PropertyGroup>
     <VersionPrefix>1.4.2</VersionPrefix>
+    <VersionPrefix Condition="'$(MedalVersionPrefix)' != ''">$(MedalVersionPrefix)</VersionPrefix>
     <MedalReleaseRevision Condition="'$(MedalReleaseRevision)' == ''">00</MedalReleaseRevision>
   </PropertyGroup>
 </Project>
 '@ | Set-Content -LiteralPath (Join-Path $props 'Directory.Build.props')
         $saved = $env:MedalReleaseRevision
-        # A beta validation run sets MedalPrerelease for the whole job; this test is about stable builds.
+        # A release validation run sets MedalVersionPrefix, and a beta also
+        # MedalPrerelease, for the whole job; this test is about local builds.
         $savedPrerelease = $env:MedalPrerelease
+        $savedPrefix = $env:MedalVersionPrefix
         try {
             $env:MedalReleaseRevision = $null
             $env:MedalPrerelease = $null
+            $env:MedalVersionPrefix = $null
             Assert-True ((Get-MedalBuildVersion $props) -ceq '1.4.2.00') 'Local builds must use counter 00.'
             $env:MedalReleaseRevision = '07'
             Assert-True ((Get-MedalBuildVersion $props) -ceq '1.4.2.07') 'Release builds must use the workflow counter.'
@@ -211,7 +215,15 @@ try {
                 $env:MedalReleaseRevision = $revision
                 Refuses { Get-MedalBuildVersion $props } '*two or more digits*'
             }
-        } finally { $env:MedalReleaseRevision = $saved; $env:MedalPrerelease = $savedPrerelease }
+            # The release workflow passes the version prefix it planned, which a beta can raise.
+            $env:MedalReleaseRevision = '00'
+            $env:MedalVersionPrefix = '1.5.0'
+            Assert-True ((Get-MedalBuildVersion $props) -ceq '1.5.0.00') 'Release builds must use the planned version prefix.'
+            foreach ($prefix in @('1.5', '1.5.0.0', '01.5.0', 'v1.5.0')) {
+                $env:MedalVersionPrefix = $prefix
+                Refuses { Get-MedalBuildVersion $props } '*MAJOR.MINOR.PATCH*'
+            }
+        } finally { $env:MedalReleaseRevision = $saved; $env:MedalPrerelease = $savedPrerelease; $env:MedalVersionPrefix = $savedPrefix }
     }
     Test-Case 'Beta builds add the prerelease label to the release they lead up to' {
         $props = Join-Path $scratch 'beta-props'
@@ -220,7 +232,9 @@ try {
             Set-Content -LiteralPath (Join-Path $props 'Directory.Build.props')
         $savedRevision = $env:MedalReleaseRevision
         $savedPrerelease = $env:MedalPrerelease
+        $savedPrefix = $env:MedalVersionPrefix
         try {
+            $env:MedalVersionPrefix = $null
             $env:MedalReleaseRevision = '03'
             $env:MedalPrerelease = 'beta.12'
             Assert-True ((Get-MedalBuildVersion $props) -ceq '1.4.2.03-beta.12') 'Beta builds must append the label.'
@@ -231,7 +245,7 @@ try {
             $env:MedalPrerelease = 'beta.1'
             $env:MedalReleaseRevision = 'none'
             Refuses { Get-MedalBuildVersion $props } '*two or more digits*'
-        } finally { $env:MedalReleaseRevision = $savedRevision; $env:MedalPrerelease = $savedPrerelease }
+        } finally { $env:MedalReleaseRevision = $savedRevision; $env:MedalPrerelease = $savedPrerelease; $env:MedalVersionPrefix = $savedPrefix }
         foreach ($value in @('1.0.0', '1.0.0.01', '1.0.0.01-beta.1', '1.0.0.100-beta.20')) { Assert-MedalBuildVersion $value }
         foreach ($value in @('1.0.0-beta.1', '1.0.0.01-beta.0', '1.0.0.01-rc.1', '1.0.0.1-beta.1', 'v1.0.0.01-beta.1')) { Refuses { Assert-MedalBuildVersion $value } '*version*' }
         # The portable updater stays stable-only.

@@ -24,7 +24,7 @@ internal sealed class ReadyReplicaRetry(MedalSyncConfig config, LocalState state
         return new(journal.CommittedGeneration, journal.Revision, store.Generations.Read(journal.CommittedGeneration).Snapshot.Digest(), targets);
     }
 
-    public ReplicationResult Apply(ReplicaRetryPlan plan, string? targetName = null)
+    public ReplicationResult Apply(ReplicaRetryPlan plan)
     {
         void Guard()
         {
@@ -38,10 +38,12 @@ internal sealed class ReadyReplicaRetry(MedalSyncConfig config, LocalState state
         var snapshot = store.Generations.Read(plan.Generation).Snapshot;
         if (snapshot.Digest() != plan.SnapshotDigest) throw new InvalidDataException("The committed snapshot differs from the retry plan.");
         var originalPending = StorageReplication.Pending(state, config.LibraryId);
+        if (plan.Targets.Any(name => !originalPending.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))))
+            throw new UnsafeOperationException("A selected cloud copy is no longer pending. Preview the retry again.");
         var replication = new StorageReplication(config, state, Guard, execute, progress);
         // Only while something is actually transferring; released on success, cancellation and failure alike.
         using var awake = KeepAwakeHold.Take(keepAwake);
-        try { return replication.RetryPending(snapshot, targetName); }
+        try { return replication.RetryPending(snapshot, plan.Targets); }
         catch
         {
             // Even a cancellation after a target's final check must not leave generation-stale success evidence.

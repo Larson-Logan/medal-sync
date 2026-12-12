@@ -71,7 +71,7 @@ internal static class ConfigCommands
         config.Validate();
         if (spike && (config.PrimaryIsRclone || !config.RemoteRoot.Segments.LastOrDefault("").Contains("spike", StringComparison.OrdinalIgnoreCase)))
             throw new UsageException("A spike remote must end in a folder whose name contains 'spike'.");
-        byte[] bytes = Json.Serialize(config);
+        byte[] bytes = ConfigFile.Serialize(config);
         if (!apply)
         {
             output.WriteLine(Encoding.UTF8.GetString(bytes));

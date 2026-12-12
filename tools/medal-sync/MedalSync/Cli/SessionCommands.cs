@@ -715,7 +715,7 @@ internal static class SessionCommands
             ? new DirectClipStorage(config, context.State, bitrate)
             : new RcloneClipMount(config, context.State, bitrate, clock);
         var library = new SqliteLocalLibrary(context.Install.DatabasePath, context.Install.AccountId, context.State.BackupDirectory, clock,
-            config.StorageMode == StorageMode.Cloud && !config.RecordsDirectly ? config.CaptureFolder : null,
+            config.RestoredCaptureFolder(),
             config.RecordsDirectly ? config.Capture : null, config.RecordsDirectly ? config.RecordingCapture : null);
         var checker = PrimaryStorage.Checker(context.Config, context.State, () => shutdown?.RequireTime());
         var idle = new WindowsIdle();

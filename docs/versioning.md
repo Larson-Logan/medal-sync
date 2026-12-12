@@ -52,16 +52,20 @@ Every merge to `dev` is also published as a beta of the release that promoting
 `dev` would publish next. Betas use `MAJOR.MINOR.PATCH.NN-beta.N` and are tagged
 `vMAJOR.MINOR.PATCH.NN-beta.N`, for example `v1.3.1.02-beta.3`:
 
-- `MAJOR.MINOR.PATCH.NN` is that next release: `VersionPrefix` on `dev`, and
-  one more than the highest `NN` already released for it, or `.00` when it has
-  none yet. Betas never raise `NN` themselves.
+- `MAJOR.MINOR.PATCH.NN` is that next release. `MAJOR.MINOR.PATCH` is
+  `VersionPrefix` on `dev`, raised as far as `dev`'s pull request titles need
+  (a breaking `type!:` title raises MAJOR, a `feat` title MINOR), exactly as
+  the [promotion check](releases.md#promote-dev-to-main) will require it. `NN`
+  is one more than the highest counter already released for it, or `.00` when
+  it has none yet. Betas never raise `NN` themselves.
 - `N` counts the betas of that release from 1. Once it is released, the next
   merge to `dev` starts the betas of the release after it, again at `beta.1`.
 
 So after `v1.3.1.01`, merges to `dev` publish `v1.3.1.02-beta.1`,
 `v1.3.1.02-beta.2` and so on; promoting `dev` then releases `v1.3.1.02`, and
-the next merge to `dev` publishes `v1.3.1.03-beta.1`. Raising `VersionPrefix`
-to `1.4.0` on `dev` moves the betas to `v1.4.0.00-beta.1`. A beta sorts before
+the next merge to `dev` publishes `v1.3.1.03-beta.1`. Merging a `feat` pull
+request to `dev` moves the betas to `v1.4.0.00-beta.1` at once, and they keep
+counting when the release is prepared and `VersionPrefix` becomes `1.4.0`. A beta sorts before
 its release, as in [Semantic Versioning](https://semver.org/#spec-item-11).
 
 Betas are GitHub prereleases and are never marked Latest, so update checks
@@ -143,9 +147,9 @@ supported schema is identified by three values, all of which must match:
 
 | Value | Where it comes from | Supported |
 | --- | --- | --- |
-| `user_version` | SQLite `PRAGMA user_version` | `4` or `5` |
-| Counter definitions version | `content_counts.__defsVersion` | `3` |
-| Schema fingerprint | SHA-256 of the normalized schema objects | One per supported version, from Medal 2643.583.1 and 2649.702.1 |
+| `user_version` | SQLite `PRAGMA user_version` | `4`, `5` or `6` |
+| Counter definitions version | `content_counts.__defsVersion` | `3` for schemas 4 and 5, `4` for schema 6 |
+| Schema fingerprint | SHA-256 of the normalized schema objects | One per supported version, from Medal 2643.583.1, 2649.702.1 and 2650.738.1 |
 
 `medal-sync version` and `compatibility --json` report the schema found on this
 PC and whether it is supported. A Medal update that changes any of the three
@@ -153,10 +157,19 @@ values is refused before launch and before publishing: ownership and cache stay
 on the PC until a Medal Sync release adds the new schema. Supporting a new
 schema is a minor release; dropping one is a major release.
 
-Each generation records the schema it was read from. A schema 5 PC can restore
+Each generation records the schema of its snapshot. A schema 5 PC can restore
 a schema 4 generation or audit an interrupted session against it. Older rows
-start with an empty `storyboard_path`. Once a schema 5 generation is committed,
-other PCs need schema 5 to restore it. `history diff` refuses to
+start with an empty `storyboard_path`. Medal updates arrive on different days on
+different PCs, so a PC whose Medal still uses schema 4 can also start from a
+schema 5 generation. It restores the rows without `storyboard_path`, and when it
+publishes, each clip it kept carries the storyboard path the shared generation
+had, so the next generation is still schema 5 and nothing is lost. The same
+applies once Medal migrates that PC, while its new column is still entirely
+empty. Schema 6 adds local indexes and derives its tag tables from clip
+metadata. Its shared fields are the same as schema 5. Finishing an existing
+schema 5 library from a schema 6 PC keeps the shared snapshot in schema 5, so
+older Medal Sync builds can still read it. Restoring into a schema 6 database
+rebuilds the local tag tables using Medal's triggers. `history diff` refuses to
 compare generations from different schemas. Enrollment allows PCs to run
 different Medal app and recorder versions only when their supported schemas match exactly; see
 [requirements and limits](getting-started.md#requirements-and-limits) and

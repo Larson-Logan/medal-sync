@@ -487,6 +487,30 @@ internal static class Program
             "prefetch leaves no staging folder and never changes the journal");
         new StorageReplication(config, state, () => { }, _ => throw new InvalidOperationException("Launch must not download anything.")).Prepare(snapshot);
         Check(true, "the next launch on the prefetched PC downloads nothing");
+
+        var direct = config with { Replication = config.Replication with { LocalCopyRoot = fixture.PathFor("direct"), RecordDirectly = true } };
+        StorageIdentity.Initialize(direct.MountedCapture.Display, direct.LibraryId);
+        string marker = Path.Combine(primary, MedalSyncConfig.StorageMarker);
+        string clip = direct.MountedCapture.Append("new [clip].mp4").Display;
+        var prefetch = new MediaPrefetch(direct, state, store, new DeviceIdentity(new string('f', 32), "Direct recording"), () => { });
+        File.WriteAllText(marker, new string('b', 32));
+        try { prefetch.Run(); throw new InvalidOperationException("Accepted an unrelated primary."); }
+        catch (UnsafeOperationException) { Check(!File.Exists(clip), "prefetch rejects the wrong named primary before downloading"); }
+        File.WriteAllText(marker, direct.LibraryId);
+        Check(prefetch.Run().Downloaded == 2 && File.ReadAllText(clip) == "clip the other PC recorded",
+            "direct recording prefetches verified clips into the recording folder");
+
+        File.Delete(clip);
+        var interrupted = new StorageReplication(direct, state, () => { }, arguments =>
+        {
+            if (arguments[0] == "check") File.Delete(Path.Combine(primary, "new [clip].mp4"));
+            new RcloneRunner(rclone).Run(arguments, TimeSpan.FromMinutes(1), () => { });
+        });
+        try { interrupted.Prepare(snapshot); throw new InvalidOperationException("Accepted a clip that disappeared before check."); }
+        catch (RcloneFailedException) { Check(!File.Exists(clip), "a vanished primary clip fails the real byte check and stays out of the local copy"); }
+        File.WriteAllText(Path.Combine(primary, "new [clip].mp4"), "replacement bytes on primary");
+        new StorageReplication(direct, state, () => { }).Prepare(snapshot);
+        Check(File.ReadAllText(clip) == "replacement bytes on primary", "launch retries a failed download from primary");
     }
 
     private static void TestPrimaryPrune(string rclone)

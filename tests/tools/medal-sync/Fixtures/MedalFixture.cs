@@ -63,6 +63,12 @@ internal sealed class MedalFixture : IDisposable
         Execute(connection, "ALTER TABLE contents ADD COLUMN storyboard_path TEXT; PRAGMA user_version = 5;");
     }
 
+    public static void UpgradeFromSchema5To6(string database)
+    {
+        using var connection = Open(database);
+        Execute(connection, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "medal-schema-v6-migration.sql")));
+    }
+
     public static void AddContent(string database, string id, string? video = null, string? thumbnail = null,
         string metadata = "{\"title\":\"Synthetic clip\",\"tags\":[],\"isFavorited\":false}", string? remoteId = null, long createdAt = 1_700_000_000_000)
     {
