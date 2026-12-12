@@ -63,6 +63,19 @@ public sealed class LibraryTests : IDisposable
         Assert.Equal("clip:friend", MedalSchema.Scalar<string>(db, null, "SELECT group_concat(local_content_id || ':' || user_id) FROM content_user_tags"));
     }
 
+    [Fact]
+    public void Schema6RefusesMismatchedCounterDefinitions()
+    {
+        string library = _fixture.CreateLibrary("schema-6");
+        MedalFixture.UpgradeToSchema5(library);
+        MedalFixture.UpgradeFromSchema5To6(library);
+        using (var db = MedalFixture.Open(library))
+            MedalFixture.Execute(db, "UPDATE content_counts SET count = 3 WHERE key = '__defsVersion'");
+
+        var error = Assert.Throws<IncompatibleLibraryException>(() => LibraryDatabase.ReadSnapshot(library, MedalFixture.AccountId));
+        Assert.Contains("user_version 6, definitions 3", error.Message, StringComparison.Ordinal);
+    }
+
     private static LibrarySnapshot Synthetic(IEnumerable<string> ids, string padding = "")
     {
         TableSnapshot Table(string name, string key) => new(name, [key, "n", "note"],
