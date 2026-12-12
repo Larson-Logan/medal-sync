@@ -38,6 +38,44 @@ public sealed class LibraryTests : IDisposable
         Assert.True(schema.IsSupported);
     }
 
+    [Fact]
+    public void Schema6RestoresSchema5AndRebuildsDerivedTagIndexes()
+    {
+        string source = _fixture.CreateLibrary("source");
+        MedalFixture.UpgradeToSchema5(source);
+        MedalFixture.AddContent(source, "clip", metadata: """{"tags":["clutch"],"userTags":[{"userId":"friend"}]}""");
+        var snapshot = LibraryDatabase.ReadSnapshot(source, MedalFixture.AccountId);
+        string target = _fixture.CreateLibrary("target");
+        MedalFixture.UpgradeToSchema5(target);
+        MedalFixture.UpgradeFromSchema5To6(target);
+        MedalFixture.AddContent(target, "old", metadata: """{"tags":["old"],"userTags":[{"userId":"old"}]}""");
+        string settingsBefore = MedalFixture.Settings(target);
+
+        Assert.True(LibraryRestorer.Restore(target, snapshot, Options(), Now).Changed);
+
+        var restored = LibraryDatabase.ReadSnapshot(target, MedalFixture.AccountId);
+        Assert.Equal(6, restored.SchemaVersion);
+        Assert.Equal(snapshot.Digest(), MedalSchema.Lift(restored, snapshot).Digest());
+        Assert.Equal(settingsBefore, MedalFixture.Settings(target));
+        using var db = MedalFixture.Open(target);
+        Assert.Equal(4L, MedalSchema.Read(db).DefinitionsVersion);
+        Assert.Equal("clutch:1", MedalSchema.Scalar<string>(db, null, "SELECT group_concat(tag || ':' || count) FROM content_tag_counts"));
+        Assert.Equal("clip:friend", MedalSchema.Scalar<string>(db, null, "SELECT group_concat(local_content_id || ':' || user_id) FROM content_user_tags"));
+    }
+
+    [Fact]
+    public void Schema6RefusesMismatchedCounterDefinitions()
+    {
+        string library = _fixture.CreateLibrary("schema-6");
+        MedalFixture.UpgradeToSchema5(library);
+        MedalFixture.UpgradeFromSchema5To6(library);
+        using (var db = MedalFixture.Open(library))
+            MedalFixture.Execute(db, "UPDATE content_counts SET count = 3 WHERE key = '__defsVersion'");
+
+        var error = Assert.Throws<IncompatibleLibraryException>(() => LibraryDatabase.ReadSnapshot(library, MedalFixture.AccountId));
+        Assert.Contains("user_version 6, definitions 3", error.Message, StringComparison.Ordinal);
+    }
+
     private static LibrarySnapshot Synthetic(IEnumerable<string> ids, string padding = "")
     {
         TableSnapshot Table(string name, string key) => new(name, [key, "n", "note"],

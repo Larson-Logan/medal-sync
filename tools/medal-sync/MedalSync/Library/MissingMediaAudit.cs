@@ -82,11 +82,7 @@ internal static class MissingMediaAudit
         }
         foreach (var snapshot in new[] { checkpoint, current })
         {
-            var counts = snapshot.Table("content_counts");
-            int key = counts.ColumnIndex("key");
-            int count = counts.ColumnIndex("count");
-            var definitions = counts.Rows.SingleOrDefault(r => TableSnapshot.Text(r[key]) == MedalSchema.DefinitionsVersionKey);
-            if (definitions?[count] is not IntegerCell { Value: MedalSchema.SupportedDefinitionsVersion })
+            if (!MedalSchema.HasExpectedCounterDefinitions(snapshot, snapshot.SchemaVersion))
                 throw new IncompatibleLibraryException("The checkpoint and library must have supported counter definitions. Nothing was changed.");
         }
     }

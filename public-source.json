@@ -140,6 +140,7 @@
     "tests/tools/medal-sync/FinishedSessionCleanupTests.cs": ["unit"],
     "tests/tools/medal-sync/Fixtures/MedalFixture.cs": ["unit", "desktop", "storage"],
     "tests/tools/medal-sync/Fixtures/medal-schema-v4.sql": ["unit", "desktop", "storage"],
+    "tests/tools/medal-sync/Fixtures/medal-schema-v6-migration.sql": ["unit", "desktop", "storage"],
     "tests/tools/medal-sync/FreshCoordinationReadTests.cs": ["unit"],
     "tests/tools/medal-sync/GenerationHistoryTests.cs": ["unit"],
     "tests/tools/medal-sync/HandoffWaitTests.cs": ["unit"],
