@@ -116,11 +116,26 @@ internal static class AscentApp
         return AtSignIn(executable, exe => software is not null && StartsItself(software, exe), IsRunning, Start);
     }
 
+    /// <summary>
+    /// Ascent running in this Windows session. Another signed-in user's Ascent (Fast User Switching) records only that
+    /// user's games, so it does not count.
+    /// </summary>
     private static bool IsRunning()
     {
+        int session;
+        using (var self = Process.GetCurrentProcess()) session = self.SessionId;
         var processes = Process.GetProcessesByName(ProcessName);
-        try { return processes.Length > 0; }
+        try { return RunningIn(session, processes.Select(SessionOf)); }
         finally { foreach (var process in processes) process.Dispose(); }
+    }
+
+    /// <summary>Whether any of the processes' sessions is <paramref name="session"/>; an unreadable one (null) does not count.</summary>
+    internal static bool RunningIn(int session, IEnumerable<int?> processSessions) => processSessions.Any(id => id == session);
+
+    private static int? SessionOf(Process process)
+    {
+        try { return process.SessionId; }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
     }
 
     private static void Start(string executable)

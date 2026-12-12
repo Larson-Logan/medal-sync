@@ -118,4 +118,13 @@ public sealed class AscentAppTests : IDisposable
         Assert.Equal(AscentSignInStart.Started, At(exe, false, false));
         Assert.Equal([exe], started);
     }
+
+    [Fact]
+    public void OnlyAscentInThisWindowsSessionCountsAsRunning()
+    {
+        Assert.False(AscentApp.RunningIn(2, []));
+        // Another signed-in user's Ascent, or a process that exited before its session was read.
+        Assert.False(AscentApp.RunningIn(2, [1, null, 3]));
+        Assert.True(AscentApp.RunningIn(2, [1, 2]));
+    }
 }
