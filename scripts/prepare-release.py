@@ -1,7 +1,6 @@
 """Prepare dev for its next promotion to main.
 
-Run it from a clone with current branches and tags, on a branch from dev; it
-changes the checked-out files and compares the checked-out commit with main:
+Run it from a clone of this repository with the GitHub CLI signed in:
 
     python scripts/prepare-release.py --dry-run --open-pr   # show the plan only
     python scripts/prepare-release.py --open-pr             # push it and open the pull request
