@@ -235,6 +235,11 @@ class OpenPullRequestTests(ReleaseFixture):
         patcher = patch.object(prepare, 'GH', [sys.executable, str(fake)])
         patcher.start()
         self.addCleanup(patcher.stop)
+        # The script runs in this process and commits with its Git environment, which on a
+        # CI runner has no identity. Use the fixture's identity and ignore personal config.
+        identity = patch.dict(os.environ, {key: ENV[key] for key in ENV if key.startswith('GIT_')})
+        identity.start()
+        self.addCleanup(identity.stop)
 
     def remote_file(self, ref, path):
         return subprocess.run(['git', '--git-dir', str(self.remote), 'show', f'{ref}:{path}'], env=ENV,
