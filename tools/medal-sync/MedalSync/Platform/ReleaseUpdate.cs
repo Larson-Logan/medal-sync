@@ -272,10 +272,12 @@ internal static partial class ReleaseUpdate
 
     /// <summary>
     /// Best effort: removes download folders that hold only setups for this version or older, which are
-    /// already installed. Folders with any other content, newer setups or links are left alone.
+    /// already installed. Folders with any other content, newer setups or links are left alone. A download's
+    /// <c>.partial</c> file untouched for a day was left by a crash and is removed first, so its folder can qualify.
     /// </summary>
     internal static int CleanupDownloads(string root, string installed)
     {
+        var staleBefore = DateTime.UtcNow - TimeSpan.FromDays(1);
         if (!BuildVersion.TryParse(installed, out var current) || !Directory.Exists(root)) return 0;
         int removed = 0;
         try
@@ -286,6 +288,12 @@ internal static partial class ReleaseUpdate
                 {
                     var folder = new DirectoryInfo(directory);
                     if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint) || folder.EnumerateDirectories().Any()) continue;
+                    // An in-progress download keeps writing (and holds the file open), so only an abandoned one is this old.
+                    foreach (var partial in folder.GetFiles("*.partial").Where(file => !file.Attributes.HasFlag(FileAttributes.ReparsePoint)
+                        && file.Name.Length == 32 + ".partial".Length && file.Name.EndsWith(".partial", StringComparison.Ordinal)
+                        && Guid.TryParseExact(file.Name[..32], "N", out _)
+                        && file.LastWriteTimeUtc < staleBefore))
+                        partial.Delete();
                     var files = folder.GetFiles();
                     bool installedOnly = files.All(file => !file.Attributes.HasFlag(FileAttributes.ReparsePoint)
                         && SetupFile().Match(file.Name) is { Success: true } match

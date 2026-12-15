@@ -523,6 +523,40 @@ public sealed class ReleaseUpdateTests
     }
 
     [Fact]
+    public void CleanupRemovesPartialDownloadsLeftByACrashButKeepsOnesInProgress()
+    {
+        using var fixture = new MedalFixture();
+        string root = fixture.PathFor("downloads");
+        string Folder(string name, params (string File, int AgeHours)[] files)
+        {
+            string directory = Path.Combine(root, name);
+            Directory.CreateDirectory(directory);
+            foreach (var (file, ageHours) in files)
+            {
+                File.WriteAllBytes(Path.Combine(directory, file), [1]);
+                File.SetLastWriteTimeUtc(Path.Combine(directory, file), DateTime.UtcNow.AddHours(-ageHours));
+            }
+            return directory;
+        }
+        string Partial() => Guid.NewGuid().ToString("N") + ".partial";
+        string crashed = Folder("crashed", (Partial(), 48));
+        string beside = Folder("beside", ("medal-sync-1.3.0-setup-win-x64.exe", 48), (Partial(), 48));
+        string fresh = Partial();
+        string inProgress = Folder("in-progress", (fresh, 0));
+        string newerSetup = Partial();
+        string newer = Folder("newer", ("medal-sync-1.3.1.01-setup-win-x64.exe", 48), (newerSetup, 48));
+        string foreign = Folder("foreign", ("notes.partial", 48));
+
+        Assert.Equal(2, ReleaseUpdate.CleanupDownloads(root, "1.3.1.00"));
+        Assert.False(Directory.Exists(crashed));
+        Assert.False(Directory.Exists(beside));
+        Assert.True(File.Exists(Path.Combine(inProgress, fresh)));
+        Assert.True(File.Exists(Path.Combine(newer, "medal-sync-1.3.1.01-setup-win-x64.exe")));
+        Assert.False(File.Exists(Path.Combine(newer, newerSetup)));
+        Assert.True(File.Exists(Path.Combine(foreign, "notes.partial")));
+    }
+
+    [Fact]
     public void CleanupKeepsTheReleaseAnInstalledBetaLeadsUpTo()
     {
         using var fixture = new MedalFixture();
