@@ -102,11 +102,16 @@ internal sealed class CloudCoordination(MedalSyncConfig config, ICloudJournal ap
         {
             throw StorageRefusal(ex);
         }
-        using var json = JsonDocument.Parse(listing);
-        if (!json.RootElement.TryGetProperty("IsDir", out var isDir) || !isDir.GetBoolean()
-            || !json.RootElement.TryGetProperty("ID", out var id) || string.IsNullOrWhiteSpace(id.GetString()))
-            throw new InvalidDataException("The cloud provider did not identify the dedicated storage folder.");
-        return storageFolderId = id.GetString()!;
+        try
+        {
+            using var json = JsonDocument.Parse(listing);
+            if (!json.RootElement.TryGetProperty("IsDir", out var isDir) || !isDir.GetBoolean()
+                || !json.RootElement.TryGetProperty("ID", out var id) || string.IsNullOrWhiteSpace(id.GetString()))
+                throw new InvalidDataException("The cloud provider did not identify the dedicated storage folder.");
+            return storageFolderId = id.GetString()!;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        { throw new InvalidDataException("The cloud provider returned an unreadable storage folder listing."); }
     }
 
     public CloudJournalVersion Read(bool refreshStorage = false)
@@ -173,8 +178,15 @@ internal sealed class CloudCoordination(MedalSyncConfig config, ICloudJournal ap
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         foreach (string leftover in Directory.EnumerateDirectories(config.LibraryCoordinationDirectory, ".download-*"))
             if (Guid.TryParseExact(Path.GetFileName(leftover)[10..], "N", out _)) RemoveDownload(leftover);
+        // The history is listed before the head is read, on purpose. A head committed during the listing is therefore not
+        // in it, which is not missing history: list once more, in the same order, before judging the history.
         var remote = InspectGenerations(hashes: true);
         var head = Read().Value;
+        if (!remote.ContainsKey(GenerationStore.Name(head.Journal.CommittedGeneration) + "/manifest.json"))
+        {
+            remote = InspectGenerations(hashes: true);
+            head = Read().Value;
+        }
         long committed = head.Journal.CommittedGeneration;
         byte[]? retentionBytes = head.RetentionHash is { } hash ? ReadRetentionBytes(hash) : null;
         var retention = retentionBytes is null ? null : Json.Deserialize<GenerationRetention>(retentionBytes, "Cloud retention record");
@@ -263,7 +275,12 @@ internal sealed class CloudCoordination(MedalSyncConfig config, ICloudJournal ap
         {
             throw new InvalidDataException("The committed cloud history is missing a generation or payload. Ownership and all local files are retained.", ex);
         }
-        finally { RemoveDownload(staging); }
+        finally
+        {
+            // Best effort, so a cleanup failure never replaces the outcome; the next download sweeps leftover staging folders.
+            try { RemoveDownload(staging); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private static bool IsGenerationFile(string path, out long number)

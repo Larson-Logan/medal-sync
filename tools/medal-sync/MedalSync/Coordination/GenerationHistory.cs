@@ -141,6 +141,8 @@ internal static class GenerationHistory
                 chain[number] = (null, PrunedProblem);
                 var (known, prunedParent) = retention.ParentOf(number);
                 if (!known) return (chain, false, $"History before generation {number} was removed by retention and is not recorded; older history is unknown.");
+                if (prunedParent is { } older && (older < 0 || older >= number))
+                    return (chain, false, $"The retention record names generation {older} as the parent of generation {number}, which is not older; older history is unknown.");
                 current = prunedParent;
                 continue;
             }

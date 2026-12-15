@@ -587,6 +587,25 @@ public sealed class CloudHandoffTests : IDisposable
         store.Update(j => Ownership.CompletePublish(j, First, session, number, Now), TimeSpan.Zero);
     }
 
+    // Finish asks this while handling another failure, so a refused answer must not escape as an exception.
+    [Fact]
+    public void ReachabilityCountsARefusedDriveAnswerAsReachableAndAFailedRequestAsAnOutage()
+    {
+        using var drive = new Drive();
+        var store = Seed(drive, Config("first"), Snapshot("seed"));
+        Assert.True(store.IsReachable());
+
+        drive.Failure = HttpStatusCode.NotFound;
+        Assert.True(store.IsReachable());
+
+        drive.Failure = HttpStatusCode.InternalServerError;
+        Assert.False(store.IsReachable());
+
+        drive.Failure = null;
+        drive.Offline = true;
+        Assert.False(store.IsReachable());
+    }
+
     [Fact]
     public void IdleCheckpointRefreshReservesCloudAttemptsWithoutChangingTheActiveJournal()
     {
@@ -603,6 +622,35 @@ public sealed class CloudHandoffTests : IDisposable
         Assert.Equal(11, store.Generations.Next(0));
         Assert.Equal(active, store.ReadJournal());
         Assert.False(store.Generations.Exists(10));
+    }
+
+    // The history is listed before the head is read, so a head committed during the listing must not look like missing history.
+    [Fact]
+    public void DownloadListsTheHistoryAgainWhenAHeadIsCommittedDuringTheListing()
+    {
+        using var drive = new Drive();
+        var first = Seed(drive, Config("first"), Snapshot("seed", "one"));
+        Action? duringListing = null;
+        string Racing(IReadOnlyList<string> args)
+        {
+            string result = Run(args);
+            if (args[0] == "lsjson" && args.Contains("--recursive"))
+            {
+                var publish = duringListing;
+                duringListing = null;
+                publish?.Invoke();
+            }
+            return result;
+        }
+        // A PC joining with an empty cache lists the history, then generation 1 is committed before it reads the head.
+        duringListing = () => Publish(first, 1);
+        var config = Config("second");
+        var second = CoordinationStore.OpenCloud(config, new(config, Api(drive), Racing));
+
+        Assert.Null(duringListing);
+        Assert.Equal(1, second.ReadJournal().CommittedGeneration);
+        Assert.True(second.Generations.Exists(1));
+        Assert.Equal(first.Generations.Read(1).Snapshot.Digest(), second.Generations.Read(1).Snapshot.Digest());
     }
 
     [Fact]

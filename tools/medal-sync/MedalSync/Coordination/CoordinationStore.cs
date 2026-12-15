@@ -89,7 +89,10 @@ internal sealed partial class CoordinationStore
 
     public static bool IsValidId(string? value) => value is not null && IdPattern().IsMatch(value);
 
-    /// <summary>False for an outage. A provider that refuses access still counts as reachable.</summary>
+    /// <summary>
+    /// False for an outage. A provider that answers, even with a refusal or a malformed or foreign journal, counts as
+    /// reachable. Never throws for such an answer: callers ask this while handling another failure.
+    /// </summary>
     public bool IsReachable()
     {
         if (cloud is not null)
@@ -97,9 +100,10 @@ internal sealed partial class CoordinationStore
             try { _ = cloud.Read(); return true; }
             catch (StorageActionRequiredException) { return true; }
             catch (IOException) { return false; }
+            catch (Exception ex) when (ex is MedalSyncException or InvalidDataException or System.Text.Json.JsonException) { return true; }
         }
-        try { return File.Exists(JournalPath); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        // File.Exists reports any error, including an unreachable share, as false.
+        return File.Exists(JournalPath);
     }
 
     /// <summary>Opens an existing coordination directory and checks its identity.</summary>
@@ -390,31 +394,60 @@ internal sealed partial class CoordinationStore
     /// </summary>
     public bool WithdrawRequest(HandoffRequest request) => cloud is not null ? cloud.Withdraw(request) : RemoveExactRequest(request);
 
+    /// <summary>Test seam: runs after a request was renamed aside for removal, with the aside path, before it is read.</summary>
+    internal Action<string>? AfterRequestSetAside { get; set; }
+
     private bool RemoveExactRequest(HandoffRequest stale)
     {
         if (!IsValidId(stale.Device.DeviceId)) return false;
         string path = Path.Combine(RequestsPath, stale.Device.DeviceId + ".json");
         string aside = Path.Combine(RequestsPath, $"{stale.Device.DeviceId}.{Guid.NewGuid():N}.removing");
+        try { File.Move(path, aside); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; } // Includes no request at all.
+        bool removed = false;
         try
         {
-            try { File.Move(path, aside); }
-            catch (FileNotFoundException) { return false; }
+            AfterRequestSetAside?.Invoke(aside);
             bool same;
             try { same = Json.ReadFile<HandoffRequest>(aside, "Handoff request") == stale; }
             catch (InvalidDataException) { same = false; }
             if (same)
             {
                 File.Delete(aside);
-                return true;
+                removed = true;
             }
-            // A newer request arrived in between: put it back, unless an even newer one has already taken its place.
-            try { File.Move(aside, path); }
-            catch (IOException) when (File.Exists(path)) { File.Delete(aside); }
-            return false;
+            return removed;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return false;
+        }
+        finally
+        {
+            // Nothing lists or restores a file left aside, so a newer request must never stay there.
+            if (!removed) RestoreSetAside(aside, path);
+        }
+    }
+
+    /// <summary>
+    /// Puts a request that was renamed aside back in place, or deletes it when an even newer request has already taken
+    /// its place. Never replaces that newer request. Briefly retries a rename that a scanner or sync client refuses.
+    /// </summary>
+    private static void RestoreSetAside(string aside, string path)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (File.Exists(path)) File.Delete(aside);
+                else File.Move(aside, path, overwrite: false);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (!File.Exists(aside) || attempt >= 8) return;
+                Thread.Sleep(TimeSpan.FromMilliseconds(50 * attempt));
+            }
         }
     }
 

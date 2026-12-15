@@ -1,6 +1,7 @@
 using MedalSync.Coordination;
 using MedalSync.Library;
 using MedalSync.Tests.Fixtures;
+using MedalSync.Util;
 
 namespace MedalSync.Tests;
 
@@ -319,6 +320,47 @@ public sealed class CoordinationTests : IDisposable
         Assert.Equal(Now.AddMinutes(1), pending[0].RequestedAt);
         store.RemoveRequest(Second);
         Assert.Empty(store.PendingRequests(Now));
+    }
+
+    [Fact]
+    public void Store_RemovesOnlyTheExactStaleRequestAndNeverLeavesOneAside()
+    {
+        var store = NewStore();
+        string requests = Path.Combine(store.Root, "requests");
+        string path = Path.Combine(requests, Second.DeviceId + ".json");
+        var stale = new HandoffRequest(1, Second, SessionB, Now.AddHours(-7));
+        var newer = new HandoffRequest(1, Second, SessionA, Now);
+        HandoffRequest Stored() => Json.ReadFile<HandoffRequest>(path, "Handoff request");
+
+        // A failure after the rename aside puts the request back.
+        store.WriteRequest(stale);
+        store.AfterRequestSetAside = _ => throw new IOException("Synthetic read failure");
+        Assert.False(store.RemoveStaleRequest(stale));
+        Assert.Equal(stale, Stored());
+        Assert.Empty(Directory.GetFiles(requests, "*.removing"));
+
+        // A newer request that the requesting PC wrote meanwhile is kept, and the copy set aside is dropped.
+        store.AfterRequestSetAside = _ =>
+        {
+            store.WriteRequest(newer);
+            throw new IOException("Synthetic read failure");
+        };
+        Assert.False(store.RemoveStaleRequest(stale));
+        Assert.Equal(newer, Stored());
+        Assert.Empty(Directory.GetFiles(requests, "*.removing"));
+
+        // A request that is no longer the stale one is put back.
+        store.AfterRequestSetAside = null;
+        Assert.False(store.RemoveStaleRequest(stale));
+        Assert.Equal(newer, Stored());
+        Assert.Empty(Directory.GetFiles(requests, "*.removing"));
+
+        // The exact stale request is removed.
+        store.WriteRequest(stale);
+        Assert.True(store.RemoveStaleRequest(stale));
+        Assert.False(File.Exists(path));
+        Assert.Empty(Directory.GetFiles(requests));
+        Assert.False(store.RemoveStaleRequest(stale));
     }
 
     [Fact]

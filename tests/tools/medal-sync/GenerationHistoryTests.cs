@@ -120,6 +120,22 @@ public sealed class GenerationHistoryTests : IDisposable
         Assert.Null(missing.Entries.Single(e => e.Generation == 0).Committed);
     }
 
+    // A retention record whose chain names a pruned generation as its own parent must end the walk, not loop on it.
+    [Fact]
+    public async Task List_StopsAtAPrunedGenerationWhoseRecordedParentIsNotOlder()
+    {
+        Branched();
+        Directory.Delete(Path.Combine(_store.Directory, GenerationStore.Name(1)), recursive: true);
+        _store.WriteRetention(new(GenerationRetention.CurrentFormat, 3, [3, 1, 1], [new(1, true, Now)]));
+
+        var list = await Task.Run(() => GenerationHistory.List(_store, 3, GenerationHistory.DefaultLimit, null, Now),
+            TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.False(list.Complete);
+        Assert.Contains("generation 1", list.Problem, StringComparison.Ordinal);
+        Assert.Contains("incomplete", GenerationHistory.Render(list), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Diff_CountsAddedRemovedRecordedAndChangedFieldsWithoutTitlesOrPaths()
     {
