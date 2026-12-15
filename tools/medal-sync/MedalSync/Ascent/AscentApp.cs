@@ -74,27 +74,8 @@ internal static class AscentApp
         return false;
     }
 
-    /// <summary>
-    /// The program a Run value starts: the quoted path, or an unquoted path up to <c>.exe</c> (Ascent writes its own
-    /// value unquoted). Registry text is parsed, never executed. Null when it names no fully qualified program.
-    /// </summary>
-    internal static string? CommandExecutable(string? command)
-    {
-        if (command is null) return null;
-        string text = command.Trim();
-        string? path;
-        if (text.StartsWith('"'))
-        {
-            int end = text.IndexOf('"', 1);
-            path = end > 1 ? text[1..end] : null;
-        }
-        else
-        {
-            int exe = text.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
-            path = exe > 0 && (exe + 4 == text.Length || text[exe + 4] == ' ') ? text[..(exe + 4)] : null;
-        }
-        return path is not null && Path.IsPathFullyQualified(path) ? path : null;
-    }
+    /// <summary>The program a Run value starts (Ascent writes its own value unquoted).</summary>
+    internal static string? CommandExecutable(string? command) => StartupEntries.CommandExecutable(command);
 
     /// <summary>Decides and, when needed, starts Ascent. <paramref name="start"/> receives the executable.</summary>
     internal static AscentSignInStart AtSignIn(string? executable, Func<string, bool> startsItself, Func<bool> running,

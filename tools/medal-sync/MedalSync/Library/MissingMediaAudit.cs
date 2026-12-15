@@ -135,8 +135,8 @@ internal static class MissingMediaAudit
     private static Cell? RestoreIdentity(Cell? original, Cell? current)
     {
         if (original is not JsonbCell before || current is not JsonbCell after) return current;
-        var source = JsonNode.Parse(before.Json) as JsonObject;
-        var target = JsonNode.Parse(after.Json) as JsonObject;
+        var source = JsonNode.Parse(before.Json, documentOptions: JsonbCell.ReadOptions) as JsonObject;
+        var target = JsonNode.Parse(after.Json, documentOptions: JsonbCell.ReadOptions) as JsonObject;
         if (source is null || target is null) return current;
         bool changed = false;
         foreach (string key in FileIdentityKeys)

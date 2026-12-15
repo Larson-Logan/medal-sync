@@ -22,7 +22,14 @@ internal sealed record IntegerCell(long Value) : Cell
 internal sealed record TextCell(string Value) : Cell;
 
 /// <summary>A JSONB value, carried as the exact text SQLite's <c>json()</c> renders.</summary>
-internal sealed record JsonbCell(string Json) : Cell;
+internal sealed record JsonbCell(string Json) : Cell
+{
+    /// <summary>
+    /// Medal's metadata can nest deeper than System.Text.Json's default of 64. Every reader of it accepts the same
+    /// depth as a snapshot read, so metadata a snapshot holds never makes a later step throw.
+    /// </summary>
+    public static readonly JsonDocumentOptions ReadOptions = new() { MaxDepth = 256 };
+}
 
 internal sealed record TableSnapshot(string Name, IReadOnlyList<string> Columns, IReadOnlyList<IReadOnlyList<Cell?>> Rows)
 {
@@ -77,7 +84,11 @@ internal sealed class LibrarySnapshot
         {
             throw new InvalidDataException($"'{accountId}' is not a Medal account ID.");
         }
-        var byName = tables.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        var byName = new Dictionary<string, TableSnapshot>(StringComparer.Ordinal);
+        foreach (var given in tables)
+        {
+            if (!byName.TryAdd(given.Name, given)) throw new InvalidDataException($"The snapshot lists the '{given.Name}' table twice.");
+        }
         var ordered = new List<TableSnapshot>();
         foreach (string name in MedalSchema.LibraryTables)
         {

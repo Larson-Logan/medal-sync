@@ -69,6 +69,21 @@ function Test-Direct([string]$Command) {
     [bool]$Command -and -not (Test-Launcher $Command) -and $Command.IndexOf('\Medal.exe', [StringComparison]::OrdinalIgnoreCase) -ge 0
 }
 
+# The program a Run command starts: the quoted path, or an unquoted path up to .exe,
+# so arguments such as --hidden after an unquoted path are not part of it.
+function Get-CommandExecutable([string]$Command) {
+    $text = $Command.Trim()
+    $path = $null
+    if ($text.StartsWith('"')) {
+        $end = $text.IndexOf('"', 1)
+        if ($end -gt 1) { $path = $text.Substring(1, $end - 1) }
+    } else {
+        $exe = $text.IndexOf('.exe', [StringComparison]::OrdinalIgnoreCase)
+        if ($exe -gt 0 -and ($exe + 4 -eq $text.Length -or $text[$exe + 4] -eq ' ')) { $path = $text.Substring(0, $exe + 4) }
+    }
+    if ($path -and [IO.Path]::IsPathFullyQualified($path)) { $path }
+}
+
 function Get-RunValue {
     if (-not (Test-Path -LiteralPath $runKey)) { return }
     $key = Get-Item -LiteralPath $runKey
@@ -172,7 +187,7 @@ if ($Restore) {
     exit 0
 }
 
-$medalExecutable = @($directShortcuts | ForEach-Object { $_.Target }) + @($directRun | ForEach-Object { ($_.Command -split '"' | Where-Object { Test-Direct $_ } | Select-Object -First 1) }) |
+$medalExecutable = @($directShortcuts | ForEach-Object { $_.Target }) + @($directRun | ForEach-Object { Get-CommandExecutable $_.Command | Where-Object { Test-Direct $_ } }) |
     Where-Object { $_ } | Select-Object -First 1
 if (-not $medalExecutable) { $medalExecutable = Join-Path $env:LOCALAPPDATA 'Medal\current\Medal.exe' }
 

@@ -114,6 +114,18 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void Snapshot_FileListingATableTwiceIsInvalidData()
+    {
+        var snapshot = Synthetic(["a"]);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(snapshot.ToCanonicalJson())!;
+        var tables = json["tables"]!.AsArray();
+        tables.Add(tables[0]!.DeepClone());
+
+        var error = Assert.Throws<InvalidDataException>(() => LibrarySnapshot.FromCanonicalJson(System.Text.Encoding.UTF8.GetBytes(json.ToJsonString())));
+        Assert.Contains("'contents' table twice", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Snapshot_IsUnaffectedByLaterEditsToItsSourceRows()
     {
         var row = new Cell?[] { new TextCell("a"), IntegerCell.Of(1), null };
@@ -350,6 +362,22 @@ public sealed class LibraryTests : IDisposable
         }
 
         Assert.Throws<UnsafeOperationException>(() => LibraryRestorer.Restore(destination, snapshot, Options(), Now));
+    }
+
+    [Fact]
+    public void Restore_RefusesWhenAnEntryIsWrittenAfterTheBackupWithoutAnExpectedDigest()
+    {
+        // Session restore and enrollment pass no expected digest; Medal may still write while the backup runs.
+        var snapshot = LibraryDatabase.ReadSnapshot(SourceWithClips(), MedalFixture.AccountId);
+        string destination = _fixture.CreateLibrary("second-pc");
+        MedalFixture.AddContent(destination, "local");
+
+        Assert.Throws<UnsafeOperationException>(() => LibraryRestorer.Restore(destination, snapshot, Options(), Now,
+            afterBackup: _ => MedalFixture.AddContent(destination, "written-during-backup")));
+
+        var after = LibraryDatabase.ReadSnapshot(destination, MedalFixture.AccountId);
+        Assert.Contains(after.Table("contents").Rows, r => r.Any(c => c is TextCell { Value: "written-during-backup" }));
+        Assert.Contains(after.Table("contents").Rows, r => r.Any(c => c is TextCell { Value: "local" }));
     }
 
     [Fact]

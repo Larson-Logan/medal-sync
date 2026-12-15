@@ -89,7 +89,7 @@ internal static class LibraryReconciliation
                     row[index] = new TextCell(Relocate(path, localId));
             }
             if (row[metadata] is not JsonbCell json) throw new InvalidDataException("Enrollment metadata must be JSONB.");
-            var node = JsonNode.Parse(json.Json) as JsonObject ?? throw new InvalidDataException("Enrollment metadata must be an object.");
+            var node = JsonNode.Parse(json.Json, documentOptions: JsonbCell.ReadOptions) as JsonObject ?? throw new InvalidDataException("Enrollment metadata must be an object.");
             if (node["keyboardOverlayFilePath"] is JsonValue overlay && overlay.TryGetValue<string>(out string? overlayPath)
                 && !string.IsNullOrEmpty(overlayPath)) node["keyboardOverlayFilePath"] = Relocate(overlayPath, localId);
             row[metadata] = new JsonbCell(node.ToJsonString());
@@ -144,8 +144,8 @@ internal static class LibraryReconciliation
 
     private static JsonbCell MergeMetadata(JsonbCell shared, JsonbCell incoming, bool preferIncoming, string id, List<string> conflicts)
     {
-        var a = JsonNode.Parse(shared.Json) as JsonObject ?? throw new InvalidDataException("Shared metadata must be an object.");
-        var b = JsonNode.Parse(incoming.Json) as JsonObject ?? throw new InvalidDataException("Incoming metadata must be an object.");
+        var a = JsonNode.Parse(shared.Json, documentOptions: JsonbCell.ReadOptions) as JsonObject ?? throw new InvalidDataException("Shared metadata must be an object.");
+        var b = JsonNode.Parse(incoming.Json, documentOptions: JsonbCell.ReadOptions) as JsonObject ?? throw new InvalidDataException("Incoming metadata must be an object.");
         var merged = (JsonObject)(preferIncoming ? b : a).DeepClone();
         foreach (string key in a.Select(p => p.Key).Concat(b.Select(p => p.Key)).Distinct(StringComparer.Ordinal))
         {

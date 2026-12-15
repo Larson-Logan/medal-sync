@@ -90,7 +90,7 @@ internal static class AssetInventory
             }
             if (row[metadata] is JsonbCell json)
             {
-                using var document = JsonDocument.Parse(json.Json, new JsonDocumentOptions { MaxDepth = 256 });
+                using var document = JsonDocument.Parse(json.Json, JsonbCell.ReadOptions);
                 CollectEmbedded(document.RootElement, "$", contentId, references);
             }
         }

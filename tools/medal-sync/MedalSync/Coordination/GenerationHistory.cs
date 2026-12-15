@@ -291,7 +291,7 @@ internal static class GenerationHistory
         if (cell is not JsonbCell json) return null;
         try
         {
-            using var document = JsonDocument.Parse(json.Json);
+            using var document = JsonDocument.Parse(json.Json, JsonbCell.ReadOptions);
             if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
             var fields = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var property in document.RootElement.EnumerateObject()) fields[property.Name] = property.Value.GetRawText();

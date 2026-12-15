@@ -268,9 +268,12 @@ internal sealed class StartupIntegration(string stateRoot, string launcher, Regi
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { return ""; }
     }
 
-    /// <summary>The quoted Medal.exe path inside a Run command, as the portable helper reads it.</summary>
+    /// <summary>
+    /// The Medal.exe a Run command starts, quoted or not, as the portable helper reads it. Arguments after an
+    /// unquoted path, such as <c>--hidden</c>, are not part of it.
+    /// </summary>
     internal static string? MedalIn(string command) =>
-        command.Split('"').FirstOrDefault(part => StartupEntries.StartsMedalDirectly(part) && Path.IsPathFullyQualified(part.Trim()))?.Trim();
+        StartupEntries.CommandExecutable(command) is { } program && StartupEntries.StartsMedalDirectly(program) ? program : null;
 
     private static bool SamePath(string a, string b) =>
         string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);

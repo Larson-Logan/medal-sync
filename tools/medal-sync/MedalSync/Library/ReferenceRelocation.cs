@@ -18,7 +18,7 @@ internal static class ReferenceRelocation
 {
     private const string OverlayProperty = "keyboardOverlayFilePath";
     private const string OverlayField = "metadata:$." + OverlayProperty;
-    private static readonly JsonDocumentOptions MetadataOptions = new() { MaxDepth = 256 };
+    private static readonly JsonDocumentOptions MetadataOptions = JsonbCell.ReadOptions;
     private static readonly JsonSerializerOptions PathJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     public static IReadOnlyList<Relocation> Plan(LibrarySnapshot snapshot, WindowsPath fromRoot, WindowsPath toRoot)

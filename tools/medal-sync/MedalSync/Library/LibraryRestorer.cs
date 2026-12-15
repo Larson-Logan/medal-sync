@@ -28,7 +28,9 @@ internal static class LibraryRestorer
 {
     private const string InUseMessage = "Another program is using the Medal library. Quit Medal from its tray icon and try again. Nothing was changed.";
 
-    public static RestoreResult Restore(string databasePath, LibrarySnapshot snapshot, RestoreOptions options, DateTimeOffset now)
+    /// <param name="afterBackup">Tests only: runs with the backup's path between the backup and the write lock.</param>
+    public static RestoreResult Restore(string databasePath, LibrarySnapshot snapshot, RestoreOptions options, DateTimeOffset now,
+        Action<string>? afterBackup = null)
     {
         if (snapshot.AccountId != options.ExpectedAccountId)
         {
@@ -72,13 +74,14 @@ internal static class LibraryRestorer
         string backup = options.KeepBackup
             ? DatabaseBackup.CreateKept(connection, options.BackupDirectory, options.ExpectedAccountId, now)
             : DatabaseBackup.Create(connection, options.BackupDirectory, options.ExpectedAccountId, now);
+        afterBackup?.Invoke(backup);
         using (var write = connection.BeginTransaction(deferred: false))
         {
             // The backup runs outside the write transaction. Recheck under the write lock so a concurrent
-            // writer cannot slip in between the check and replacement.
-            string? expected = options.ExpectedCurrentDigest ?? (current == digest ? current : null);
-            if (expected is not null)
-                RequireExpectedDigest(expected, LibraryDatabase.ReadSnapshot(connection, write, options.ExpectedAccountId, schema).Digest());
+            // writer cannot slip in between the check and replacement. Always: a row written meanwhile may be
+            // missing from the backup, and the replacement would delete it.
+            RequireExpectedDigest(options.ExpectedCurrentDigest ?? current,
+                LibraryDatabase.ReadSnapshot(connection, write, options.ExpectedAccountId, schema).Digest());
             if (current != digest)
             {
                 string devices = LibraryDatabase.DeviceSettingsDigest(connection, write);

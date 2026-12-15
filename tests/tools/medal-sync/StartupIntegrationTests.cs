@@ -294,5 +294,9 @@ public sealed class StartupIntegrationTests : IDisposable
     [InlineData(@"""C:\M\Medal.exe"" --hidden", @"C:\M\Medal.exe")]
     [InlineData(@"""C:\M\medal.exe""", @"C:\M\medal.exe")]
     [InlineData(@"C:\Tools\Other.exe", null)]
+    [InlineData(@"C:\Users\u\AppData\Local\Medal\Medal.exe --hidden", @"C:\Users\u\AppData\Local\Medal\Medal.exe")]
+    [InlineData(@"C:\Users\u\AppData\Local\Medal\Medal.exe", @"C:\Users\u\AppData\Local\Medal\Medal.exe")]
+    [InlineData(@"C:\M\Medal.exe.bak --hidden", null)]
+    [InlineData(@"Medal.exe --hidden", null)]
     public void ReadsMedalFromARunCommand(string command, string? medal) => Assert.Equal(medal, StartupIntegration.MedalIn(command));
 }

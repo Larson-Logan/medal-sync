@@ -274,6 +274,6 @@ internal sealed class LocalState(string root)
     {
         for (string? current = Path.GetFullPath(path); current is not null; current = Path.GetDirectoryName(current))
             if ((File.Exists(current) || Directory.Exists(current)) && File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
-                throw new IOException("Aborted-start evidence contains a reparse point; recovery was refused.");
+                throw new IOException($"Medal Sync's state path '{path}' goes through a link or reparse point at '{current}'; it was not used.");
     }
 }
