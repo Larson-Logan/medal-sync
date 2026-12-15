@@ -25,6 +25,25 @@ public sealed partial class SessionTests
     }
 
     [Fact]
+    public void Launch_WaitsInsteadOfFailingWhileAnotherWriterHoldsTheLock()
+    {
+        // A maintenance command (retention, prune, refresh-media) or another PC holds the writer lock past the timeout.
+        var pc = Computer(FirstPc, "first");
+        LaunchOutcome outcome;
+        using (_store.AcquireWriterLock(TimeSpan.FromSeconds(1)))
+            outcome = pc.Coordinator.Launch();
+
+        Assert.Equal(LaunchStatus.Waiting, outcome.Status);
+        Assert.Equal(LaunchWait.OwnedElsewhere, outcome.Wait);
+        Assert.Equal(0, pc.Medal.Launches);
+        Assert.Empty(pc.Mount.Starts);
+        Assert.Equal(OwnershipState.Clean, _store.ReadJournal().State);
+        Assert.Null(_store.ReadJournal().Owner);
+
+        AssertStarted(pc.Coordinator.Launch());
+    }
+
+    [Fact]
     public void Launch_GivesTheStartBackWhenMarkingTheSessionActiveFails()
     {
         // The read before the Active write fails; cleanup then reads normally.

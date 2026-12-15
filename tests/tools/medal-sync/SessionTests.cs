@@ -116,6 +116,11 @@ public sealed partial class SessionTests : IDisposable
 
         public bool StoppedCacheHoldsNoUploads(string session) => !IsRunning && EmptyStoppedCache;
 
+        /// <summary>The stopped cache still holds a write made after uploads drained.</summary>
+        public bool UnsentAfterStop { get; set; }
+
+        public bool StoppedCacheMayHoldUploads(string session) => !IsRunning && UnsentAfterStop;
+
         public Action? OnStart { get; set; }
         public Action<string>? OnStarted { get; set; }
 

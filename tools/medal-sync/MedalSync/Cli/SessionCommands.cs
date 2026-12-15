@@ -380,24 +380,32 @@ internal static class SessionCommands
             return outcome.Status == LaunchStatus.Waiting ? 3 : 1;
         // A recovered, already-running session must pass the coordinator's drive
         // and ownership checks before it receives a link.
-        if (outcome.Status == LaunchStatus.AlreadyRunning && link is not null
-            && !shutdown.TryLaunch(() => new MedalProcess(context.Install).Open(link))) return 3;
-        using var cancel = new CancellationTokenSource();
-        Console.CancelKeyPress += (_, e) =>
+        if (outcome.Status == LaunchStatus.AlreadyRunning && link is not null)
         {
-            e.Cancel = true;
-            cancel.Cancel();
-        };
-        FinishOutcome finished;
-        // A Medal update can restore its own startup entries while it runs.
-        using (new Timer(_ => { if (!shutdown.Ending) GuardStartup(context); }, null, TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(1)))
-        {
-            finished = coordinator.Supervise(outcome.Session!, m =>
+            // This process just took over a running session that nobody supervises. Passing the link on is only a
+            // convenience, so a failure to open it is reported and supervision still starts.
+            try
             {
-                Report(context, output, m);
-                if (!shutdown.SuppressUi) Notify(notify, m);
-            }, cancel.Token, outcome.PendingFinish);
+                if (!shutdown.TryLaunch(() => new MedalProcess(context.Install).Open(link))) return 3;
+            }
+            catch (MedalSyncException ex)
+            {
+                Report(context, output, "launch: the Medal link could not be opened: " + ex.Message);
+                if (!shutdown.SuppressUi) Notify(notify, ex.Message);
+            }
         }
+        // A Medal update can restore its own startup entries while it runs.
+        var finished = WithCtrlC(cancel =>
+        {
+            using (new Timer(_ => { if (!shutdown.Ending) GuardStartup(context); }, null, TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(1)))
+            {
+                return coordinator.Supervise(outcome.Session!, m =>
+                {
+                    Report(context, output, m);
+                    if (!shutdown.SuppressUi) Notify(notify, m);
+                }, cancel.Token, outcome.PendingFinish);
+            }
+        });
         if (!shutdown.Ending) GuardStartup(context);
         Report(context, output, $"finish: {finished.Status}: {finished.Message}");
         return finished.Status is FinishStatus.Published or FinishStatus.Unchanged ? 0 : finished.Status == FinishStatus.Pending ? 3 : 1;
@@ -448,7 +456,14 @@ internal static class SessionCommands
         }
     }
 
-    private static LaunchOutcome WaitWithCtrlC(Func<Func<bool>, LaunchOutcome> wait)
+    private static LaunchOutcome WaitWithCtrlC(Func<Func<bool>, LaunchOutcome> wait) =>
+        WithCtrlC(cancel => wait(() => cancel.IsCancellationRequested));
+
+    /// <summary>
+    /// Runs with Ctrl+C cancelling the given source, and removes the handler before the source is disposed, so a
+    /// late Ctrl+C never touches a disposed source.
+    /// </summary>
+    private static T WithCtrlC<T>(Func<CancellationTokenSource, T> run)
     {
         using var cancel = new CancellationTokenSource();
         ConsoleCancelEventHandler stop = (_, e) =>
@@ -467,7 +482,7 @@ internal static class SessionCommands
         {
             registered = false;
         }
-        try { return wait(() => cancel.IsCancellationRequested); }
+        try { return run(cancel); }
         finally { if (registered) Console.CancelKeyPress -= stop; }
     }
 

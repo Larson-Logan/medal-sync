@@ -406,6 +406,40 @@ public sealed partial class SessionTests
     }
 
     [Fact]
+    public void WriteToTheDriveDuringVerificationKeepsTheCacheAndUploadsItBeforeSwitching()
+    {
+        var pc = Computer(FirstPc, "first");
+        string session = pc.Coordinator.Launch().Session!;
+        Record(pc, "recorded");
+        pc.Medal.Running = false;
+        // Uploads drained, then a file was written to the drive while the handoff was verified: it is still only in
+        // the stopped drive's cache.
+        pc.Mount.OnStop = () => pc.Mount.UnsentAfterStop = true;
+
+        var pending = pc.Coordinator.Finish(session);
+
+        Assert.Equal(FinishStatus.Pending, pending.Status);
+        Assert.Equal(SessionCoordinator.UnsentAfterDrain, pending.Message);
+        Assert.Equal(OwnershipState.Draining, _store.ReadJournal().State);
+        Assert.Equal(FirstPc, _store.ReadJournal().Owner);
+        Assert.Equal(0, _store.ReadJournal().CommittedGeneration);
+        Assert.False(pc.Mount.IsRunning);
+        Assert.Empty(pc.Mount.Forgotten);
+        Assert.Single(_store.Generations.Numbered());
+        int starts = pc.Mount.Starts.Count;
+
+        // The next finish restarts the drive, which uploads the file, and only then publishes and removes the cache.
+        pc.Mount.OnStop = null;
+        pc.Mount.UnsentAfterStop = false;
+        var retried = pc.Coordinator.Finish(session);
+
+        Assert.Equal(FinishStatus.Published, retried.Status);
+        Assert.Equal(starts + 1, pc.Mount.Starts.Count);
+        Assert.Equal(OwnershipState.Clean, _store.ReadJournal().State);
+        Assert.Contains(session, pc.Mount.Forgotten);
+    }
+
+    [Fact]
     public void DeletingTheLastClipHandsOffAnEmptyGenerationWithBackupAndDeviceSettings()
     {
         var first = Computer(FirstPc, "first");

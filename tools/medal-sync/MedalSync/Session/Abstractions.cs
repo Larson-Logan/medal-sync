@@ -82,6 +82,13 @@ internal interface IClipMount
     bool StoppedCacheHoldsNoUploads(string session) => false;
 
     /// <summary>
+    /// True when the drive is stopped and this session's cache may still hold a write a restarted drive would upload,
+    /// such as a file written to the drive after uploads drained while the handoff was being verified. Only such a
+    /// cache must not be removed. A mount with no cache of its own, such as direct storage, never holds one.
+    /// </summary>
+    bool StoppedCacheMayHoldUploads(string session) => false;
+
+    /// <summary>
     /// Applies the configured upload limit for recording, or for finishing uploads after Medal exits.
     /// Null when it is in place; otherwise a notice. Never throws: a limit only changes speed.
     /// </summary>

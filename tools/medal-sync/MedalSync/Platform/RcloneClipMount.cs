@@ -138,6 +138,9 @@ internal sealed class RcloneClipMount(MedalSyncConfig config, LocalState state, 
     public bool StoppedCacheHoldsNoUploads(string session) => !IsRunning
         && StoppedVfsCache.HoldsNoUnsentFiles(config.SessionCacheDirectory(session));
 
+    public bool StoppedCacheMayHoldUploads(string session) => !IsRunning
+        && !StoppedVfsCache.HoldsNoUnsentFiles(config.SessionCacheDirectory(session));
+
     public string? UseUploadLimit(bool recording) => _uploadLimit.Apply(Control(), recording);
 
     public string? ReleaseUploads(bool includeBuffer)
