@@ -266,12 +266,18 @@ function Install-MedalFresh([string]$StateRoot, [string]$Staged, $Manifest) {
     Assert-MedalStopped 'Quit Medal and Medal Sync before installing.'
     # Retained state is checked with the new CLI once it is copied; with no binary yet, nothing here can run a session.
     $lock = if ($configured) { $null } else { Enter-MedalInstanceLock }
-    $transaction = Join-Path $root ('updates/' + [guid]::NewGuid().ToString('N'))
-    $null = New-Item -ItemType Directory -Path $transaction -Force
-    $null = New-Item -ItemType Directory -Path (Join-Path $root 'bin') -Force
-    $receiptPath = Join-Path $transaction 'receipt.json'
-    $receipt = @{ format=1; state='installing'; version=$Manifest.version; operation='install' }
-    $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
+    try {
+        $transaction = Join-Path $root ('updates/' + [guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $transaction -Force
+        $null = New-Item -ItemType Directory -Path (Join-Path $root 'bin') -Force
+        $receiptPath = Join-Path $transaction 'receipt.json'
+        $receipt = @{ format=1; state='installing'; version=$Manifest.version; operation='install' }
+        $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
+    } catch {
+        # Nothing is copied yet. A held lock would make every later launch and command in this session refuse.
+        Exit-MedalInstanceLock $lock
+        throw
+    }
     try {
         foreach ($name in $script:Payload) { Copy-Item -LiteralPath (Join-Path $Staged $name) -Destination (Join-Path $root "bin/$name") }
         foreach ($file in $Manifest.files) {

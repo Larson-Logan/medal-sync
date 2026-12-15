@@ -377,6 +377,20 @@ try {
         Refuses { Install-MedalFresh $root $package.path $package.manifest } '*absent companion programs*'
         Refuses { Install-MedalFresh (New-Install 'configured-fresh') $package.path $package.manifest } '*absent companion programs*'
     }
+    Test-Case 'Fresh install that fails before copying releases the session lock' {
+        $root = Join-Path $scratch 'fresh-early-failure'
+        $null = New-Item -ItemType Directory -Path $root
+        # A file where the transaction folder belongs makes the receipt impossible to write.
+        Set-Content -LiteralPath (Join-Path $root 'updates') -Value '{"state":"complete"}' -NoNewline
+        $refused = $false
+        try { $null = Install-MedalFresh $root $package.path $package.manifest } catch { $refused = $true }
+        Assert-True $refused 'Install continued without its receipt.'
+        Assert-True (-not [MedalTestMutex]::HeldElsewhere((& $module { $script:InstanceMutexName }))) 'Session lock left held after a failed fresh install.'
+        foreach ($name in Get-MedalPayloadNames) { Assert-True (-not (Test-Path -LiteralPath (Join-Path $root "bin/$name"))) 'Copied programs after an early failure.' }
+        Remove-Item -LiteralPath (Join-Path $root 'updates')
+        $receiptPath = Install-MedalFresh $root $package.path $package.manifest
+        Assert-True ((Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json).state -eq 'complete') 'Install after an early failure incomplete.'
+    }
     Test-Case 'Fresh install rolls back failed smoke check' {
         $root = Join-Path $scratch 'fresh-failure'
         & $module { $script:TestSmokeFailure = $true }

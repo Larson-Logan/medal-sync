@@ -76,6 +76,9 @@ internal sealed class WindowsTrayStatus : ApplicationContext
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            // Before the first window: an exception no handler expects leaves Application.Run, so disposing the view
+            // removes the tray icon and Program.Main logs it, instead of WinForms' own crash dialog.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             using var view = new WindowsTrayStatus(show);
             Application.Run(view);
             return 0;
@@ -594,7 +597,8 @@ internal sealed class WindowsTrayStatus : ApplicationContext
             MessageBox.Show(result + (warn ? "\n\n" + StartupIntegration.TurnedOffMessage : ""), Title, MessageBoxButtons.OK,
                 warn ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
-        catch (Exception ex) when (ex is MedalSyncException or IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception ex) when (ex is MedalSyncException or IOException or UnauthorizedAccessException or InvalidDataException
+            or System.Runtime.InteropServices.COMException)
         {
             MessageBox.Show(ex.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
