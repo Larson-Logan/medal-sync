@@ -7,6 +7,22 @@
 - A database backup that fails partway (a full disk, a failed integrity check) is now removed instead of left with a valid backup name. Before, it was offered first when recovering from a backup and counted toward the backups kept, so it could push out a good one.
 - **Check for updates** reports the real reason a download failed, such as a failed SHA-256 check, even when antivirus briefly holds the partial file, and finds an earlier verified download even when another download folder cannot be read.
 
+- A clip saved to the clip drive while a switch to another PC was being verified is no longer lost. Finish stopped the drive and then removed its cache even when the cache still held files that had not uploaded yet. Finish now keeps ownership and the cache, and uploads those files before the switch.
+- Launch now waits, as it does for a busy server, when another PC is briefly holding the coordination lock, instead of stopping with an error. In the `launch` window, a failure to open a link to the session that is already running is reported and watching carries on, and Ctrl+C stops watching cleanly.
+- Restoring a library now always checks, under the write lock, that Medal did not write to the library while the backup ran. Before, session restores and enrollment skipped that check, so a clip saved during the backup could be missing from the backup and then removed by the restore.
+- Handoff requests that have expired are removed without ever losing a newer request from the same PC. A failure partway used to leave the request set aside, so the other PC's switch request disappeared.
+- In cloud mode, a PC joining while another PC commits a generation lists the history again instead of reporting it missing, and a refused answer from the cloud drive no longer counts as an outage when finishing.
+- Dropbox journals recognize a stale-revision conflict in the form Dropbox actually returns, so a handoff race keeps the newer journal instead of stopping with an error that needs action.
+- A cloud copy deferred while the PC clock ran fast stays pending after the clock is corrected, instead of being dropped from the retry list.
+- Generation history stops at a pruned generation whose recorded parent is itself, instead of looping forever.
+- The retention review warns when a media refresh backup holds clip versions this PC kept before the refresh, which may be their only copy.
+- **Check for updates** removes partial downloads left by a crash more than a day ago, so their folders no longer pile up.
+- The configuration wizard's Cancel button and Escape key can no longer close it while it is signing in, getting a journal ID or checking the configuration, and a cancelled Windows shutdown lets it work again. Unexpected errors in the wizard and the tray are now logged instead of shown in WinForms' crash dialog. Starting or stopping sign-in startup from the tray reports a Windows shell error instead of closing the tray.
+- Medal's startup entry is read correctly when it is written without quotes and with arguments such as `--hidden`, both by Medal Sync and by `set-medal-startup.ps1`.
+- A failed first install no longer leaves Medal Sync locked for the rest of the Windows session, and `set-medal-sync-exclusions.ps1` plans a `.stignore` named twice (once relative, once absolute, or in another case) only once.
+- Library metadata nested deeper than 64 levels no longer breaks review, reconciliation or relocation after a snapshot accepted it. Snapshots that list a table twice and Ascent sync state without its file list are now refused as invalid instead of being half-read.
+- Diagnostic summaries no longer redact their own words, such as `cloud` or `medal`, when a cloud target happens to have that name.
+
 ## 1.8.0 — 2026-12-12
 
 - Betas now carry the version they lead up to. Once `dev` holds a new feature, its betas are numbered for the next minor release, such as 1.8.0.00-beta.1, instead of a hotfix of the last release that could never ship, such as 1.7.0.01-beta.8. PCs with `betaUpdates` are offered the renumbered betas as usual, because they sort after the old ones.
