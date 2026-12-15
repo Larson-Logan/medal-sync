@@ -524,7 +524,7 @@ internal sealed class WindowsConfigurationWizard : Form
         using var cancel = new CancellationTokenSource();
         _signInCancel = cancel;
         _busy = true;
-        _next.Enabled = _cancel.Enabled = false;
+        _next.Enabled = false;
         _signInButton.Text = "Cancel sign-&in";
         SetHint("signIn", "Waiting for you to finish signing in in your browser. Choose Cancel sign-in to stop; nothing is saved until the check passes.");
         try
@@ -548,7 +548,6 @@ internal sealed class WindowsConfigurationWizard : Form
         {
             _signInCancel = null;
             _busy = false;
-            _cancel.Enabled = true;
             _signInButton.Text = "Sign &in";
             if (!_ending) _next.Enabled = _proposal is null;
         }
@@ -583,7 +582,7 @@ internal sealed class WindowsConfigurationWizard : Form
             return;
         }
         _busy = true;
-        _next.Enabled = _getJournalId.Enabled = _cancel.Enabled = false;
+        _next.Enabled = _getJournalId.Enabled = false;
         SetHint("cloudJournal", "Getting a journal ID from " + remote + "...");
         // The fields stay editable while the provider answers; a reservation is bound to the folder it was made in.
         var inputs = JournalInputs();
@@ -607,7 +606,6 @@ internal sealed class WindowsConfigurationWizard : Form
         finally
         {
             _busy = false;
-            _cancel.Enabled = true;
             if (!_ending)
             {
                 _getJournalId.Enabled = CanReserveJournal;
@@ -691,7 +689,7 @@ internal sealed class WindowsConfigurationWizard : Form
     private async Task Work(Func<Task> work)
     {
         _busy = true;
-        _next.Enabled = _save.Enabled = _back.Enabled = _cancel.Enabled = false;
+        _next.Enabled = _save.Enabled = _back.Enabled = false;
         _message.Text = "Checking configuration, compatibility and storage. No library is being initialized.";
         try { await work(); if (!_ending) _message.Text = "Review all destinations and next steps, then explicitly confirm saving."; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or MedalSyncException or ArgumentException)
@@ -704,7 +702,6 @@ internal sealed class WindowsConfigurationWizard : Form
         finally
         {
             _busy = false;
-            _cancel.Enabled = true;
             if (_librarySetup is not null) ShowLibrarySetup();
             else { _next.Enabled = _proposal is null; _save.Enabled = _back.Enabled = _proposal is not null; }
         }
@@ -796,7 +793,7 @@ internal sealed class WindowsConfigurationWizard : Form
     private async Task LibraryWork(Func<Task> work)
     {
         _busy = true;
-        _next.Enabled = _save.Enabled = _back.Enabled = _cancel.Enabled = false;
+        _next.Enabled = _save.Enabled = _back.Enabled = false;
         _message.Text = "Checking the library with Medal Sync's existing setup command. Keep Medal quit.";
         try { await work(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or MedalSyncException or ArgumentException)
@@ -807,7 +804,6 @@ internal sealed class WindowsConfigurationWizard : Form
         finally
         {
             _busy = false;
-            _cancel.Enabled = true;
             _next.Enabled = _librarySetup is not null;
             _save.Enabled = _librarySetup is not null && _setupReviewed;
         }

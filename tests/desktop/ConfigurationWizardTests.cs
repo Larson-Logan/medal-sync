@@ -171,16 +171,16 @@ internal static class ConfigurationWizardTests
             fields["cloudConfig"].Text = @"C:\Private\rclone.conf";
             var getId = Action(wizard, "cloudJournal")!;
             var cancel = Field<Button>(wizard, "_cancel");
-            check(ReferenceEquals(wizard.CancelButton, cancel) && cancel.Enabled, "Cancel is the wizard's Escape button and starts enabled");
+            check(ReferenceEquals(wizard.CancelButton, cancel), "Cancel is the wizard's Escape button");
 
             hold.Reset();
             Click(getId);
-            check(Field<bool>(wizard, "_busy") && !cancel.Enabled, "Cancel is disabled while the wizard works");
+            check(Field<bool>(wizard, "_busy"), "The journal request is running");
             check(Closing(wizard, CloseReason.None) && Closing(wizard, CloseReason.UserClosing),
                 "Cancel, Escape and the title bar cannot close the wizard while it works");
             hold.Set();
             Until(() => !Field<bool>(wizard, "_busy"));
-            check(cancel.Enabled && !Closing(wizard, CloseReason.None) && !Closing(wizard, CloseReason.UserClosing),
+            check(!Closing(wizard, CloseReason.None) && !Closing(wizard, CloseReason.UserClosing),
                 "Cancel works again once the work ends");
             check(reserved == 1 && fields["cloudJournal"].Text == "drive-synthetic-journal", "The work finished while closing was refused");
 
