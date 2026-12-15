@@ -400,6 +400,27 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void Create_RemovesTheCopyWhenTheBackupFails()
+    {
+        string library = _fixture.CreateLibrary("first-pc");
+        string backups = _fixture.PathFor("backups");
+        string good;
+        using (var connection = LibraryDatabase.OpenReadOnly(library))
+        {
+            good = DatabaseBackup.Create(connection, backups, MedalFixture.AccountId, Now);
+        }
+        using var closed = LibraryDatabase.OpenReadOnly(library);
+        closed.Close();
+
+        // The failed copy would sort newest; it must not be offered for recovery or counted by Prune.
+        Assert.Throws<InvalidOperationException>(() =>
+            DatabaseBackup.Create(closed, backups, MedalFixture.AccountId, Now.AddMinutes(1)));
+
+        Assert.Equal(good, Assert.Single(DatabaseBackup.List(backups, MedalFixture.AccountId)));
+        Assert.Equal(good, Assert.Single(Directory.GetFiles(backups)));
+    }
+
+    [Fact]
     public void CountRebuilder_ReplaysMedalsTriggers()
     {
         string source = SourceWithClips();

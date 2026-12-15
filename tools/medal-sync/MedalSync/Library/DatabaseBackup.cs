@@ -24,7 +24,17 @@ internal static class DatabaseBackup
         string stamp = now.UtcDateTime.ToString(StampFormat, CultureInfo.InvariantCulture);
         string folder = Path.Combine(directory, $"{KeptPrefix}{stamp}-{Guid.NewGuid().ToString("N")[..8]}");
         if (Directory.Exists(folder)) throw new IOException($"Backup folder '{folder}' already exists.");
-        return Create(source, folder, accountId, now);
+        try
+        {
+            return Create(source, folder, accountId, now);
+        }
+        catch
+        {
+            // An empty kept folder would otherwise wait in every retention review. Non-recursive: only if empty.
+            try { Directory.Delete(folder); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
     }
 
     public static string Create(SqliteConnection source, string directory, string accountId, DateTimeOffset now)
@@ -34,20 +44,39 @@ internal static class DatabaseBackup
         // The random suffix keeps two backups in the same millisecond apart.
         string path = Path.Combine(directory, $"{Prefix}{accountId}-{stamp}-{Guid.NewGuid().ToString("N")[..8]}.db");
         if (File.Exists(path)) throw new IOException($"Backup '{path}' already exists.");
-        using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder
+        try
         {
-            DataSource = path,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            Pooling = false,
-        }.ToString()))
-        {
-            destination.Open();
-            source.BackupDatabase(destination);
-            // The copy inherits WAL mode; make it one self-contained file.
-            LibraryDatabase.Execute(destination, null, "PRAGMA journal_mode = DELETE");
+            using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false,
+            }.ToString()))
+            {
+                destination.Open();
+                source.BackupDatabase(destination);
+                // The copy inherits WAL mode; make it one self-contained file.
+                LibraryDatabase.Execute(destination, null, "PRAGMA journal_mode = DELETE");
+            }
+            Verify(path);
         }
-        Verify(path);
+        catch
+        {
+            // A partial or failed copy has a valid backup name, so List would offer it first for recovery and Prune
+            // would count it, pushing out a good backup. Only the file just named here is removed.
+            DeleteQuietly(path);
+            throw;
+        }
         return path;
+    }
+
+    private static void DeleteQuietly(string path)
+    {
+        foreach (string file in new[] { path, path + "-journal", path + "-wal", path + "-shm" })
+        {
+            try { File.Delete(file); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     /// <summary>Opens a backup read-only and requires a clean integrity check.</summary>

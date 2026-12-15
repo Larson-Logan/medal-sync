@@ -3,6 +3,9 @@
 ## Unreleased
 
 - In Ascent mode with `--replaces-medal`, signing in to Windows now starts Ascent through Medal Sync, as it started Medal before. Until now sign-in started only the status app and assumed Ascent would start itself, so Ascent stayed closed whenever its own startup entry was off in Settings > Apps > Startup. Medal Sync starts it only when it is not already running and its own entry is not on, with Ascent's own settings, such as opening minimized. See [Ascent mode](docs/ascent.md).
+- Watching a session no longer stops while Medal keeps recording when the library marker on the clip drive briefly cannot be read, for example during a short storage outage. The `launch` window or tray session ended, and the session finished only at the next launch. A read error now counts as an unknown drive status, like a timed-out status request, and is reported only if it repeats.
+- A database backup that fails partway (a full disk, a failed integrity check) is now removed instead of left with a valid backup name. Before, it was offered first when recovering from a backup and counted toward the backups kept, so it could push out a good one.
+- **Check for updates** reports the real reason a download failed, such as a failed SHA-256 check, even when antivirus briefly holds the partial file, and finds an earlier verified download even when another download folder cannot be read.
 
 ## 1.8.0 — 2026-12-12
 

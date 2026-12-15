@@ -474,6 +474,25 @@ public sealed class ReleaseUpdateTests
     }
 
     [Fact]
+    public void FindsAnEarlierDownloadPastAFolderThatCannotBeRead()
+    {
+        using var fixture = new MedalFixture();
+        byte[] bytes = [1, 2, 3, 4];
+        var asset = SetupAsset(bytes);
+        string root = fixture.PathFor("downloads");
+        // Sorted before the good folder, and held open with no sharing so reading it fails.
+        string held = Path.Combine(root, "a-held", asset.Name);
+        Directory.CreateDirectory(Path.GetDirectoryName(held)!);
+        File.WriteAllBytes(held, bytes);
+        string good = Path.Combine(root, "b-good", asset.Name);
+        Directory.CreateDirectory(Path.GetDirectoryName(good)!);
+        File.WriteAllBytes(good, bytes);
+        using var hold = new FileStream(held, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        Assert.Equal(good, ReleaseUpdate.FindVerifiedDownload(root, asset));
+    }
+
+    [Fact]
     public void CleanupRemovesOnlyFoldersHoldingAlreadyInstalledSetups()
     {
         using var fixture = new MedalFixture();

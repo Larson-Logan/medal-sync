@@ -136,7 +136,14 @@ internal sealed partial class SessionCoordinator
                     try { foreach (string notice in space.Check(clock.Now)) Send(notice); }
                     catch (Exception) { /* Advisory only. */ }
                 }
-                var health = mount.Health();
+                MountHealth health;
+                // A read error while checking the drive (for example the library marker over a dropped share) is an
+                // unknown status like a timed-out request. It must never end supervision while Medal still records.
+                try { health = mount.Health(); }
+                catch (Exception ex) when (IsExpected(ex))
+                {
+                    health = new MountHealth(false, $"The clip drive could not be checked ({ex.Message}).", Retryable: true);
+                }
                 if (health.Healthy)
                 {
                     consecutiveStatusFailures = 0;
