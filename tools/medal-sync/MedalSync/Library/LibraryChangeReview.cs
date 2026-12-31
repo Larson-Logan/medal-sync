@@ -18,7 +18,7 @@ internal sealed record LibraryChangeReview(string SessionId, long Generation, Li
             string? title = null;
             if (row[metadata] is JsonbCell json)
             {
-                using var document = JsonDocument.Parse(json.Json);
+                using var document = JsonDocument.Parse(json.Json, JsonbCell.ReadOptions);
                 if (document.RootElement.ValueKind == JsonValueKind.Object
                     && document.RootElement.TryGetProperty("title", out var value) && value.ValueKind == JsonValueKind.String)
                     title = value.GetString();
@@ -27,7 +27,7 @@ internal sealed record LibraryChangeReview(string SessionId, long Generation, Li
                     && remote.TryGetProperty("contentTitle", out var remoteTitle) && remoteTitle.ValueKind == JsonValueKind.String)
                     title = remoteTitle.GetString();
             }
-            string? path = AssetInventory.PathColumns.Select(c => TableSnapshot.Text(row[table.ColumnIndex(c)]))
+            string? path = AssetInventory.PathsIn(table).Select(c => TableSnapshot.Text(row[table.ColumnIndex(c)]))
                 .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p));
             string? filename = path?.Replace('\\', '/').Split('/').Last();
             string label = string.IsNullOrWhiteSpace(title) ? filename ?? "Clip without a local file"

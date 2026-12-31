@@ -34,13 +34,28 @@ internal static class SetupCommands
             result = 1;
         }
         output.WriteLine(message);
-        if (report is not null)
+        if (report is not null && !TryWriteReport(report, message, output)) return 1;
+        return result;
+    }
+
+    /// <summary>
+    /// Saves the result for setup. A report that cannot be saved is a failed check, never a crash, so setup can
+    /// tell its own folder problem apart from a pass.
+    /// </summary>
+    internal static bool TryWriteReport(string report, string message, TextWriter output)
+    {
+        try
         {
             using var stream = new FileStream(report, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             using var writer = new StreamWriter(stream);
             writer.Write(message);
+            return true;
         }
-        return result;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            output.WriteLine($"Could not save the readiness result for setup to {report}: {ex.Message}");
+            return false;
+        }
     }
 
     private static string ManagedStateRoot() => LocalState.ForCurrentUser().Root;

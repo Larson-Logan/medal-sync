@@ -39,6 +39,7 @@ internal static class MissingMediaAudit
 
     public static MediaAudit Compare(LibrarySnapshot checkpoint, LibrarySnapshot current)
     {
+        checkpoint = MedalSchema.ConvertSnapshot(checkpoint, current.SchemaVersion, current.SchemaFingerprint);
         RequireComparable(checkpoint, current);
         var before = Rows(checkpoint);
         var after = Rows(current);
@@ -52,7 +53,7 @@ internal static class MissingMediaAudit
                 changes.Add(new MediaChange(id, deleted.Contains(id) ? MediaChangeKind.RemovedWithRecord : MediaChangeKind.RemovedWithoutRecord, null, null, null));
                 continue;
             }
-            foreach (string column in AssetInventory.PathColumns)
+            foreach (string column in AssetInventory.PathsIn(contents))
             {
                 int index = contents.ColumnIndex(column);
                 string? was = TableSnapshot.Text(row[index]);
@@ -71,9 +72,8 @@ internal static class MissingMediaAudit
             throw new IncompatibleLibraryException(
                 $"The checkpoint belongs to Medal account {checkpoint.AccountId}, but this library is account {current.AccountId}. Nothing was changed.");
         if (checkpoint.SchemaVersion != current.SchemaVersion
-            || checkpoint.SchemaVersion != MedalSchema.SupportedUserVersion
             || checkpoint.SchemaFingerprint != current.SchemaFingerprint
-            || !MedalSchema.SupportedFingerprints.Contains(checkpoint.SchemaFingerprint))
+            || !MedalSchema.IsSupported(checkpoint.SchemaVersion, checkpoint.SchemaFingerprint))
             throw new IncompatibleLibraryException("The checkpoint and library must have the same supported Medal schema. Nothing was changed.");
         foreach (string name in MedalSchema.LibraryTables)
         {
@@ -82,11 +82,7 @@ internal static class MissingMediaAudit
         }
         foreach (var snapshot in new[] { checkpoint, current })
         {
-            var counts = snapshot.Table("content_counts");
-            int key = counts.ColumnIndex("key");
-            int count = counts.ColumnIndex("count");
-            var definitions = counts.Rows.SingleOrDefault(r => TableSnapshot.Text(r[key]) == MedalSchema.DefinitionsVersionKey);
-            if (definitions?[count] is not IntegerCell { Value: MedalSchema.SupportedDefinitionsVersion })
+            if (!MedalSchema.HasExpectedCounterDefinitions(snapshot, snapshot.SchemaVersion))
                 throw new IncompatibleLibraryException("The checkpoint and library must have supported counter definitions. Nothing was changed.");
         }
     }
@@ -100,6 +96,7 @@ internal static class MissingMediaAudit
     public static LibrarySnapshot ProposeRepair(LibrarySnapshot checkpoint, LibrarySnapshot current, Func<string, bool> fileExists,
         out IReadOnlyList<MediaChange> repaired)
     {
+        checkpoint = MedalSchema.ConvertSnapshot(checkpoint, current.SchemaVersion, current.SchemaFingerprint);
         var audit = Compare(checkpoint, current);
         var table = current.Table("contents");
         int metadata = table.ColumnIndex("metadata");
@@ -138,8 +135,8 @@ internal static class MissingMediaAudit
     private static Cell? RestoreIdentity(Cell? original, Cell? current)
     {
         if (original is not JsonbCell before || current is not JsonbCell after) return current;
-        var source = JsonNode.Parse(before.Json) as JsonObject;
-        var target = JsonNode.Parse(after.Json) as JsonObject;
+        var source = JsonNode.Parse(before.Json, documentOptions: JsonbCell.ReadOptions) as JsonObject;
+        var target = JsonNode.Parse(after.Json, documentOptions: JsonbCell.ReadOptions) as JsonObject;
         if (source is null || target is null) return current;
         bool changed = false;
         foreach (string key in FileIdentityKeys)

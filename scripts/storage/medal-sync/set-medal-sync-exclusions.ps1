@@ -23,8 +23,11 @@ if ($Pattern -notmatch '^/(?!/)[^\\:*?"<>|\r\n]+$' -or @($Pattern.Substring(1).S
 $backupBase = [IO.Path]::GetFullPath($BackupRoot)
 if ($backupBase.StartsWith('\\')) { throw 'Backups must be on this PC outside the synced folders.' }
 $planned = @()
-foreach ($file in ($IgnoreFile | Select-Object -Unique)) {
+# The same file named twice (relative and absolute, or in another case) is planned once.
+$selected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($file in $IgnoreFile) {
     $path = [IO.Path]::GetFullPath($file)
+    if (-not $selected.Add($path)) { continue }
     if ([IO.Path]::GetFileName($path) -ne '.stignore' -or -not [IO.File]::Exists($path)) { throw "Expected an existing .stignore: $path" }
     $ancestor = Get-Item -LiteralPath $path -Force
     while ($null -ne $ancestor) {

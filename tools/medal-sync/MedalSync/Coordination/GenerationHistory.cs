@@ -141,6 +141,8 @@ internal static class GenerationHistory
                 chain[number] = (null, PrunedProblem);
                 var (known, prunedParent) = retention.ParentOf(number);
                 if (!known) return (chain, false, $"History before generation {number} was removed by retention and is not recorded; older history is unknown.");
+                if (prunedParent is { } older && (older < 0 || older >= number))
+                    return (chain, false, $"The retention record names generation {older} as the parent of generation {number}, which is not older; older history is unknown.");
                 current = prunedParent;
                 continue;
             }
@@ -289,7 +291,7 @@ internal static class GenerationHistory
         if (cell is not JsonbCell json) return null;
         try
         {
-            using var document = JsonDocument.Parse(json.Json);
+            using var document = JsonDocument.Parse(json.Json, JsonbCell.ReadOptions);
             if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
             var fields = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var property in document.RootElement.EnumerateObject()) fields[property.Name] = property.Value.GetRawText();

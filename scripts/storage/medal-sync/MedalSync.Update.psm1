@@ -31,11 +31,16 @@ function Assert-MedalBuildVersion([string]$Version) {
 }
 
 function Get-MedalBuildVersion([string]$Root) {
-    # VersionPrefix from Directory.Build.props plus the hotfix counter, which the
-    # release workflow passes in the MedalReleaseRevision environment variable,
-    # and, for beta builds from dev, the MedalPrerelease label such as beta.3.
+    # VersionPrefix from Directory.Build.props, or the MedalVersionPrefix the
+    # release workflow planned, plus the hotfix counter, which it passes in the
+    # MedalReleaseRevision environment variable, and, for beta builds from dev,
+    # the MedalPrerelease label such as beta.3.
     $props = [xml](Get-Content -LiteralPath (Join-Path $Root 'Directory.Build.props') -Raw)
-    $prefix = $props.SelectSingleNode('/Project/PropertyGroup/VersionPrefix').InnerText
+    $prefix = $props.SelectSingleNode('/Project/PropertyGroup/VersionPrefix[not(@Condition)]').InnerText
+    if ($env:MedalVersionPrefix) {
+        if ($env:MedalVersionPrefix -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw "MedalVersionPrefix '$env:MedalVersionPrefix' must be MAJOR.MINOR.PATCH." }
+        $prefix = $env:MedalVersionPrefix
+    }
     $revision = if ($env:MedalReleaseRevision) { $env:MedalReleaseRevision } else { $props.SelectSingleNode('/Project/PropertyGroup/MedalReleaseRevision').InnerText }
     if ($revision -cnotmatch '^(0[0-9]|[1-9][0-9]+)$') { throw "MedalReleaseRevision '$revision' must be two or more digits, such as 00 or 01." }
     $version = "$prefix.$revision"
@@ -261,12 +266,18 @@ function Install-MedalFresh([string]$StateRoot, [string]$Staged, $Manifest) {
     Assert-MedalStopped 'Quit Medal and Medal Sync before installing.'
     # Retained state is checked with the new CLI once it is copied; with no binary yet, nothing here can run a session.
     $lock = if ($configured) { $null } else { Enter-MedalInstanceLock }
-    $transaction = Join-Path $root ('updates/' + [guid]::NewGuid().ToString('N'))
-    $null = New-Item -ItemType Directory -Path $transaction -Force
-    $null = New-Item -ItemType Directory -Path (Join-Path $root 'bin') -Force
-    $receiptPath = Join-Path $transaction 'receipt.json'
-    $receipt = @{ format=1; state='installing'; version=$Manifest.version; operation='install' }
-    $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
+    try {
+        $transaction = Join-Path $root ('updates/' + [guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $transaction -Force
+        $null = New-Item -ItemType Directory -Path (Join-Path $root 'bin') -Force
+        $receiptPath = Join-Path $transaction 'receipt.json'
+        $receipt = @{ format=1; state='installing'; version=$Manifest.version; operation='install' }
+        $receipt | ConvertTo-Json | Set-Content -LiteralPath $receiptPath -Encoding utf8NoBOM
+    } catch {
+        # Nothing is copied yet. A held lock would make every later launch and command in this session refuse.
+        Exit-MedalInstanceLock $lock
+        throw
+    }
     try {
         foreach ($name in $script:Payload) { Copy-Item -LiteralPath (Join-Path $Staged $name) -Destination (Join-Path $root "bin/$name") }
         foreach ($file in $Manifest.files) {

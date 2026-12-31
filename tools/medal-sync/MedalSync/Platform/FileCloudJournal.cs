@@ -191,7 +191,7 @@ internal sealed class DropboxJournalFiles(Func<string> token, Action? requireTim
             ["mute"] = true,
         });
         using var response = http.Send(HttpMethod.Post, Endpoint + "upload", bytes, "application/octet-stream", "Dropbox-API-Arg", argument);
-        if (response.StatusCode == HttpStatusCode.Conflict && ErrorIs(response, "path", "conflict")) return false;
+        if (response.StatusCode == HttpStatusCode.Conflict && IsUploadConflict(response)) return false;
         http.RequireSuccess(response);
         _ = ReadVersion(CloudJournalHttp.Bytes(response), id);
         return true;
@@ -206,6 +206,30 @@ internal sealed class DropboxJournalFiles(Func<string> token, Action? requireTim
             || !value.All(char.IsAsciiLetterOrDigit))
             throw new InvalidDataException("Dropbox did not identify the journal file and its revision. Ownership was refused.");
         return value;
+    }
+
+    /// <summary>
+    /// Upload reports a write conflict as UploadError.path, whose UploadWriteFailed struct is serialized inline:
+    /// <c>{"error":{".tag":"path","reason":{".tag":"conflict",...}}}</c>, summarized as <c>path/conflict/...</c>.
+    /// The download-style <c>error.path</c> shape is still accepted.
+    /// </summary>
+    private static bool IsUploadConflict(HttpResponseMessage response)
+    {
+        using var document = CloudJournalHttp.Parse(CloudJournalHttp.Bytes(response));
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) return false;
+        if (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object && Tag(error) == "path"
+            && (Tag(error, "reason") == "conflict" || Tag(error, "path") == "conflict"))
+            return true;
+        return root.TryGetProperty("error_summary", out var summary) && summary.ValueKind == JsonValueKind.String
+            && summary.GetString() is { } text && text.StartsWith("path/conflict/", StringComparison.Ordinal);
+
+        static string? Tag(JsonElement value, string? member = null)
+        {
+            if (member is not null && !value.TryGetProperty(member, out value)) return null;
+            return value.ValueKind == JsonValueKind.Object && value.TryGetProperty(".tag", out var tag)
+                && tag.ValueKind == JsonValueKind.String ? tag.GetString() : null;
+        }
     }
 
     private static bool ErrorIs(HttpResponseMessage response, string outer, string inner)

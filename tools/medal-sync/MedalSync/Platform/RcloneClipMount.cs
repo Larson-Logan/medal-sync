@@ -112,9 +112,17 @@ internal sealed class RcloneClipMount(MedalSyncConfig config, LocalState state, 
             return new MountHealth(false, "rclone answered with something that is not its status.");
         }
         string marker = config.Capture.Append(MedalSyncConfig.StorageMarker).Display;
-        if (!File.Exists(marker) || File.ReadAllText(marker).Trim() != config.LibraryId)
+        try
         {
-            return new MountHealth(false, $"{marker} does not identify library {config.LibraryId}.");
+            if (!File.Exists(marker) || File.ReadAllText(marker).Trim() != config.LibraryId)
+            {
+                return new MountHealth(false, $"{marker} does not identify library {config.LibraryId}.");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The marker is read through the drive, so a brief storage error surfaces here: unknown, not wrong.
+            return new MountHealth(false, $"{marker} could not be read; the clip drive status is unknown.", Retryable: true);
         }
         if (!Directory.Exists(config.Capture.Display)) return new MountHealth(false, $"{config.Capture.Display} is missing.");
         return new MountHealth(true, ClipDriveText.Serving(config));
@@ -129,6 +137,9 @@ internal sealed class RcloneClipMount(MedalSyncConfig config, LocalState state, 
 
     public bool StoppedCacheHoldsNoUploads(string session) => !IsRunning
         && StoppedVfsCache.HoldsNoUnsentFiles(config.SessionCacheDirectory(session));
+
+    public bool StoppedCacheMayHoldUploads(string session) => !IsRunning
+        && !StoppedVfsCache.HoldsNoUnsentFiles(config.SessionCacheDirectory(session));
 
     public string? UseUploadLimit(bool recording) => _uploadLimit.Apply(Control(), recording);
 

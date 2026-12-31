@@ -28,7 +28,9 @@ internal static class LibraryRestorer
 {
     private const string InUseMessage = "Another program is using the Medal library. Quit Medal from its tray icon and try again. Nothing was changed.";
 
-    public static RestoreResult Restore(string databasePath, LibrarySnapshot snapshot, RestoreOptions options, DateTimeOffset now)
+    /// <param name="afterBackup">Tests only: runs with the backup's path between the backup and the write lock.</param>
+    public static RestoreResult Restore(string databasePath, LibrarySnapshot snapshot, RestoreOptions options, DateTimeOffset now,
+        Action<string>? afterBackup = null)
     {
         if (snapshot.AccountId != options.ExpectedAccountId)
         {
@@ -40,10 +42,11 @@ internal static class LibraryRestorer
         RequireNoOtherUsers(connection);
         var schema = MedalSchema.Read(connection);
         MedalSchema.RequireSupported(schema, databasePath);
+        snapshot = MedalSchema.ConvertSnapshot(snapshot, schema.UserVersion, schema.Fingerprint);
         if (schema.Fingerprint != snapshot.SchemaFingerprint || schema.UserVersion != snapshot.SchemaVersion)
         {
             throw new IncompatibleLibraryException(
-                "The snapshot was taken from a different Medal schema than this PC's. Update Medal on both PCs to the same version first. Nothing was changed.");
+                "The snapshot was taken from a Medal schema this Medal Sync build cannot convert to this PC's. Check for a Medal Sync update. Nothing was changed.");
         }
         RequireCompatibleSnapshot(snapshot, schema);
 
@@ -71,13 +74,14 @@ internal static class LibraryRestorer
         string backup = options.KeepBackup
             ? DatabaseBackup.CreateKept(connection, options.BackupDirectory, options.ExpectedAccountId, now)
             : DatabaseBackup.Create(connection, options.BackupDirectory, options.ExpectedAccountId, now);
+        afterBackup?.Invoke(backup);
         using (var write = connection.BeginTransaction(deferred: false))
         {
             // The backup runs outside the write transaction. Recheck under the write lock so a concurrent
-            // writer cannot slip in between the check and replacement.
-            string? expected = options.ExpectedCurrentDigest ?? (current == digest ? current : null);
-            if (expected is not null)
-                RequireExpectedDigest(expected, LibraryDatabase.ReadSnapshot(connection, write, options.ExpectedAccountId, schema).Digest());
+            // writer cannot slip in between the check and replacement. Always: a row written meanwhile may be
+            // missing from the backup, and the replacement would delete it.
+            RequireExpectedDigest(options.ExpectedCurrentDigest ?? current,
+                LibraryDatabase.ReadSnapshot(connection, write, options.ExpectedAccountId, schema).Digest());
             if (current != digest)
             {
                 string devices = LibraryDatabase.DeviceSettingsDigest(connection, write);
@@ -150,11 +154,7 @@ internal static class LibraryRestorer
                 throw new IncompatibleLibraryException($"The snapshot's {table.Name} columns do not match this library. Nothing was changed.");
             }
         }
-        var counts = snapshot.Table("content_counts");
-        int keyIndex = counts.ColumnIndex("key");
-        int countIndex = counts.ColumnIndex("count");
-        var definitions = counts.Rows.FirstOrDefault(r => TableSnapshot.Text(r[keyIndex]) == MedalSchema.DefinitionsVersionKey);
-        if (definitions?[countIndex] is not IntegerCell { Value: MedalSchema.SupportedDefinitionsVersion })
+        if (!MedalSchema.HasExpectedCounterDefinitions(snapshot, schema.UserVersion))
         {
             throw new IncompatibleLibraryException("The snapshot's counter definitions version is missing or unsupported. Nothing was changed.");
         }
@@ -162,11 +162,17 @@ internal static class LibraryRestorer
 
     private static void Replace(SqliteConnection connection, SqliteTransaction transaction, LibrarySnapshot snapshot)
     {
-        // Deleting content_counts first turns the insert triggers' counter
-        // updates into no-ops; the snapshot's own counters are inserted last.
-        foreach (string table in new[] { "contents", "deleted_contents", "content_counts" })
+        // Clear the shared tables before inserting. The snapshot's counters go
+        // in last so the contents insert triggers cannot increment them twice.
+        foreach (string table in MedalSchema.LibraryTables)
         {
             LibraryDatabase.Execute(connection, transaction, $"DELETE FROM {MedalSchema.Quote(table)}");
+        }
+        if (snapshot.SchemaVersion == 6)
+        {
+            // These are derived from metadata. Clear any stale entries and let
+            // Medal's own insert triggers rebuild them in the same transaction.
+            LibraryDatabase.Execute(connection, transaction, "DELETE FROM content_tag_counts; DELETE FROM content_user_tags;");
         }
         foreach (string table in MedalSchema.LibraryTables) Insert(connection, transaction, snapshot.Table(table));
     }

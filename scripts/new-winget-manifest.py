@@ -1,8 +1,8 @@
 """Write the winget manifests for a published stable release.
 
-Use this once, for the first submission to microsoft/winget-pkgs. Later
-releases are submitted by .github/workflows/winget.yml, which starts from the
-manifests already in winget-pkgs. See docs/updates.md#install-with-winget.
+.github/workflows/winget.yml runs this for every stable release and submits the
+result to microsoft/winget-pkgs. Run it by hand for the first submission or to
+correct an open pull request. See docs/releases.md#winget.
 
     python scripts/new-winget-manifest.py --version 1.4.0.00 \\
         --sidecar medal-sync-1.4.0.00-setup-win-x64.exe.sha256 --out winget
@@ -19,8 +19,10 @@ import re
 import sys
 
 IDENTIFIER = 'LarsonLogan.MedalSync'
-MANIFEST_VERSION = '1.10.0'
+MANIFEST_VERSION = '1.28.0'
 REPOSITORY = 'https://github.com/Larson-Logan/medal-sync'
+# On the default branch, so the policy is live as soon as a change to it merges.
+PRIVACY_URL = f'{REPOSITORY}/blob/dev/PRIVACY.md'
 # AppId in installer/windows/medal-sync.iss; Inno Setup adds _is1.
 PRODUCT_CODE = '{168562DF-1041-441D-96D0-2244EA744E18}_is1'
 # AppPublisher in installer/windows/medal-sync.iss, as Windows shows it.
@@ -69,7 +71,6 @@ def manifests(version, sha256, release_date):
             f'AppsAndFeaturesEntries:\n'
             f'- DisplayName: {DISPLAY_NAME}\n'
             f'  Publisher: {PUBLISHER}\n'
-            f'  DisplayVersion: {version}\n'
             f"  ProductCode: '{PRODUCT_CODE}'\n"
             f'Installers:\n'
             + installer('machine', '/ALLUSERS', url, sha256)
@@ -82,6 +83,7 @@ def manifests(version, sha256, release_date):
             f'Publisher: {PUBLISHER}\n'
             f'PublisherUrl: {REPOSITORY}\n'
             f'PublisherSupportUrl: {REPOSITORY}/blob/main/SUPPORT.md\n'
+            f'PrivacyUrl: {PRIVACY_URL}\n'
             f'PackageName: Medal Sync\n'
             f'PackageUrl: https://larson-logan.github.io/medal-sync/\n'
             f'License: MIT\n'

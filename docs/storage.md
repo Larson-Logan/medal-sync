@@ -18,7 +18,10 @@ PC; replicas send its media to cloud storage.
 
 The local collection and VFS cache are separate. `localCopyRoot` names a
 dedicated storage root, for example `E:\MedalLibrary`; with capture folder
-`M:\Clips`, persistent files live in `E:\MedalLibrary\Clips`. Never place
+`M:\Clips`, persistent files live in `E:\MedalLibrary\Clips`. With
+[`recordDirectly`](configuration.md#replication-local-copy-and-cloud-copies)
+enabled, Medal records into `E:\MedalLibrary` itself and skips the virtual
+drive. The shared library still uses `M:\Clips` on every PC. Never place
 either folder in a provider's desktop sync folder. Provider access uses rclone
 directly. Allow disk space for the collection, cache and new recordings.
 
@@ -29,25 +32,33 @@ mode and rclone primaries), a PC must have every referenced clip on its own
 disk before Medal can start there. After a long session on the other PC, that
 download would otherwise happen while you wait to start a game.
 
+At launch, Medal Sync downloads missing clips into a temporary folder under
+`localCopyRoot`, normally `.medal-sync-downloads`. It compares the downloaded
+bytes with primary storage and rechecks both library markers before moving
+clips into place. If the transfer or comparison fails, the next launch retries
+the missing clips. A file that appears at the destination during a download
+stays untouched and launch stops for review.
+
 While this PC is idle and does not own the library, the status app starts
 `medal-sync prefetch --apply` about every ten minutes. It downloads the clips
 the newest committed generation references and this PC lacks, newest first:
 
-- It runs only while the library is Ready or another PC holds it, under the
-  same rules as idle sync: no input for a minute, CPU use below 20 percent,
+- It runs only while the library is Ready or another PC holds it, with
+  no input for a minute, CPU use at or below 20 percent,
   Medal not running, idle priority and at most 2 MiB/s (or a lower
   `replication.bandwidthLimitMiB`).
 - It reads only a committed generation that passes verification, and only
   files that generation recorded as present on primary storage.
-- Files are downloaded into `.medal-sync-prefetch` beside the capture folder in
-  the local copy, byte-compared with primary storage and checked against the
-  size the generation recorded, then moved into place. A file already in the
-  local copy is never replaced. Prefetch refuses a capture folder inside
-  `.medal-sync-prefetch` (or the reverse), because it empties that folder.
+- Prefetch checks both library markers and downloads into a temporary
+  subfolder of `.medal-sync-prefetch` under `localCopyRoot`. This works with
+  direct recording too. It compares the bytes with primary storage and checks
+  the size recorded in the generation before moving each clip into place.
+  Existing clips are never replaced. Keep the virtual capture folder outside
+  `.medal-sync-prefetch`.
 - Input, Medal starting, a launch on this PC, shutdown, setup, a configuration
   change, a newer generation and low space (the `mount.minFreeGiB` reserve) stop
-  it. A partial download stays in the staging folder and is discarded; nothing
-  partial ever reaches the local copy.
+  it. Cleanup removes only the temporary subfolder recorded for this download.
+  If the process exits abruptly, the next run cleans up that subfolder.
 - It never takes ownership, writes to the journal or deletes library media.
   Launch still hydrates and verifies as before; prefetch only shortens it.
 
@@ -302,6 +313,11 @@ quits and VFS writes drain, the companion copies current referenced media
 to SMB, verifies it byte for byte, and checks server assets before releasing
 ownership. Completed-session cleanup removes only the VFS cache; the local
 collection stays. Initial hydration can take time for a large library.
+
+Medal must record to the drive, not to the local collection behind it. If
+Medal was opened without Medal Sync and left recording into the collection,
+launch backs up the Medal database and points Medal's clip folder back at the
+drive, as in cloud mode. No other device setting changes.
 
 The SMB journal must be reachable to acquire ownership. This is not an
 offline multi-writer mode. A server outage during recording leaves local
@@ -652,13 +668,15 @@ retries. Ownership and cached clips remain on this PC throughout.
 
 ### Incremental verification
 
-Always-full byte verification remains the default. To reduce read-back for a
-large library, set `replication.fullVerifyEveryHandoffs` above 1 (at most 100).
-Between full passes, new or changed files are copied and byte-verified; unchanged
-files get a presence and size check using [rclone check --size-only](https://rclone.org/commands/rclone_check/).
-The full pass repeats every N successful replication passes per destination
-(including retries), or after `fullVerifyEveryDays` days (default 7, at most 30),
-whichever comes first. Set the handoff count back to 1 to always read all bytes.
+Verification is incremental by default. Between full passes, new or changed files
+are copied and byte-verified; unchanged files get a presence and size check using
+[rclone check --size-only](https://rclone.org/commands/rclone_check/). The full pass
+repeats every `replication.fullVerifyEveryHandoffs` successful replication passes
+per destination (default 50, at most 100, including retries), or after
+`fullVerifyEveryDays` days (default 30, at most 30), whichever comes first. A
+destination with no verification receipt, or whose last check failed or found a
+difference, always gets a full pass. Set the handoff count to 1 to read all bytes
+back on every handoff.
 
 This is a deliberate tradeoff: same-size corruption of an unchanged destination
 file can remain undetected until the next full pass. File identity uses its size
@@ -670,8 +688,20 @@ planned files and bytes to read back, summed across destinations.
 Private receipts under `replication/destinations/` bind the snapshot digest,
 library, source, destination, configuration, the rclone remote settings and
 per-file identities. Missing, damaged, foreign, expired or failed evidence forces
-a full pass. Each attempt invalidates its previous receipt before checking files;
-an interruption or conflict cannot leave a partially updated receipt reusable.
+a full pass. A receipt is replaced only when a pass completes. An interrupted
+attempt (a shutdown, Medal reopening, a storage outage or a timeout) keeps the
+last completed receipt, so the retry is not a full pass just because of the
+interruption. Media that was new or changed in that attempt is byte-verified
+again, and a full pass that was due stays due until one completes. Interrupted
+attempts do not count as passes. A failure that shows the destination is wrong
+(a check finds a difference, such as an unchanged clip that went missing, or a
+conflict, quota or sign-in problem) discards the receipt, so the next pass
+copies and reads back everything.
+
+Each copy matches files that are already at the destination by size, then
+`rclone check --download` reads the bytes of every copied file. A same-size
+difference fails that check. With `conflictPolicy: version`, copy compares
+hashes instead, so such a file is moved to the history folder and replaced.
 OAuth token refreshes preserve verification evidence. When moving to a different
 provider account, configure a new named rclone remote so its first pass verifies
 all bytes. Keep these receipts private: they name media. Their absence is safe.

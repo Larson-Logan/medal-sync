@@ -1,4 +1,7 @@
-"""Exercise the actual release and beta workflow steps with disposable files and a stubbed gh."""
+"""Exercise the actual release workflow steps with disposable files and a stubbed gh.
+
+The version planner itself is tested in tests/test_release_plan.py.
+"""
 import hashlib
 import importlib.util
 import json
@@ -158,13 +161,14 @@ class BetaCleanupTests(unittest.TestCase):
     def test_cleanup_job_requires_successful_stable_publication(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         job = workflow.split('\n  cleanup-betas:\n', 1)[1]
-        self.assertIn('needs: [plan, release]', job)
+        self.assertIn('needs: [plan, publish]', job)
+        # Only a stable release supersedes betas; a beta run never deletes one.
+        self.assertIn("if: needs.plan.outputs.channel == 'stable'", job)
         self.assertIn('GH_TOKEN: ${{ github.token }}', job)
         self.assertIn('contents: write', job)
         self.assertIn('--released-tag "$RELEASED_TAG" --apply', job)
         self.assertNotIn('always()', job)
-        beta = (ROOT / '.github/workflows/beta.yml').read_text(encoding='utf-8')
-        self.assertIn('betaUpdates enabled', beta)
+        self.assertIn('betaUpdates enabled', workflow)
 
 
 def step_script(name, workflow='release.yml'):
@@ -259,7 +263,6 @@ class ReleaseAssetTests(unittest.TestCase):
 
 
 class BetaAssetTests(ReleaseAssetTests):
-    WORKFLOW = 'beta.yml'
     VERSION = '1.3.1.02-beta.3'
 
     def test_rejects_the_stable_assets_of_the_same_version(self):
@@ -285,7 +288,9 @@ class ReleasePublishTests(unittest.TestCase):
                     if ($repositoryIndex -lt 0 -or $args[$repositoryIndex + 1] -cne $env:GITHUB_REPOSITORY) {
                         throw 'Release command requires the explicit target repository.'
                     }
+                    if ($args -contains '--prerelease') { throw 'A stable release must not be a prerelease.' }
                     $global:releaseCalls += $args[1]
+                    if ($args[1] -eq 'edit' -and $args -notcontains '--latest') { throw 'A stable release must be Latest.' }
                     if ($args[1] -eq 'create') { 'https://example.com/release' }
                 }
             ''')
@@ -299,7 +304,7 @@ class ReleasePublishTests(unittest.TestCase):
             summary = root / 'summary.md'
             environment = {**os.environ, 'GITHUB_REPOSITORY': 'example/project',
                            'GITHUB_SHA': 'a' * 40, 'GITHUB_STEP_SUMMARY': str(summary),
-                           'VERSION': '1.3.0.02'}
+                           'VERSION': '1.3.0.02', 'CHANNEL': 'stable'}
             result = subprocess.run(
                 ['pwsh', '-NoProfile', '-NonInteractive', '-File', str(script)],
                 cwd=root, env=environment, capture_output=True, text=True,
@@ -332,15 +337,15 @@ class BetaPublishTests(unittest.TestCase):
     """)
     REPORT = "\n} finally { $global:calls | Set-Content -LiteralPath calls.txt -Encoding utf8 }\n"
 
-    def publish(self, existing=''):
+    def publish(self, existing='', version='1.3.1.02-beta.3', channel='beta'):
         with tempfile.TemporaryDirectory(prefix='beta-publish-') as temporary:
             root = Path(temporary)
             script = root / 'publish.ps1'
-            body = step_script('Publish GitHub prerelease', 'beta.yml')
+            body = step_script('Publish GitHub release')
             script.write_text(self.STUB + 'try {\n' + body + self.REPORT, encoding='utf-8')
             environment = {**os.environ, 'GITHUB_REPOSITORY': 'example/project',
                            'GITHUB_SHA': 'b' * 40, 'GITHUB_STEP_SUMMARY': str(root / 'summary.md'),
-                           'VERSION': '1.3.1.02-beta.3', 'EXISTING': existing}
+                           'VERSION': version, 'CHANNEL': channel, 'EXISTING': existing}
             result = subprocess.run(
                 ['pwsh', '-NoProfile', '-NonInteractive', '-File', str(script)],
                 cwd=root, env=environment, capture_output=True, text=True,
@@ -372,99 +377,12 @@ class BetaPublishTests(unittest.TestCase):
         self.assertNotEqual(0, result.returncode, 'A beta was published over an existing release')
         self.assertEqual([], calls)
 
-
-@requires_bash
-class BetaPlanTests(unittest.TestCase):
-    """Runs the actual beta planning step against a fake gh with a synthetic release history."""
-
-    STUB = textwrap.dedent(r"""
-        gh() {
-          local args="$*" prefix
-          case "$args" in
-            *contents/Directory.Build.props*)
-              printf '<Project>\n  <PropertyGroup>\n    <VersionPrefix>%s</VersionPrefix>\n  </PropertyGroup>\n</Project>\n' "$STUB_PREFIX" ;;
-            *commits/dev*) echo "$STUB_HEAD" ;;
-            *target_commitish*) if [ -n "$STUB_EXISTING" ]; then echo "$STUB_EXISTING"; fi ;;
-            *matching-refs/tags/*)
-              prefix="${args#*matching-refs/tags/}"
-              prefix="${prefix%% *}"
-              printf '%s\n' $STUB_TAGS | awk -v p="$prefix" 'index($0, p) == 1' ;;
-            */releases*) printf '%s\n' $STUB_RELEASES ;;
-            *) echo "unexpected gh call: $args" >&2; return 1 ;;
-          esac
-        }
-    """)
-
-    def plan(self, prefix='1.3.1', releases=(), tags=(), head='c' * 40, existing=''):
-        with tempfile.TemporaryDirectory(prefix='beta-plan-') as temporary:
-            root = Path(temporary)
-            script = root / 'plan.sh'
-            # GitHub runs bash steps with -eo pipefail.
-            script.write_text('set -eo pipefail\n' + self.STUB + step_script('Plan beta version', 'beta.yml'),
-                              encoding='utf-8', newline='\n')
-            output, summary = root / 'output', root / 'summary'
-            output.touch()
-            environment = {**os.environ, 'REPO': 'example/project', 'SHA': 'c' * 40,
-                           'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': str(summary),
-                           'STUB_PREFIX': prefix, 'STUB_HEAD': head, 'STUB_EXISTING': existing,
-                           'STUB_RELEASES': ' '.join(releases), 'STUB_TAGS': ' '.join(tags)}
-            result = subprocess.run([bash(), script.name], cwd=root, env=environment,
-                                    capture_output=True, text=True)
-            values = dict(line.split('=', 1) for line in output.read_text(encoding='utf-8').splitlines())
-            return result, values
-
-    def planned(self, **history):
-        result, values = self.plan(**history)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual('true', values.get('release'), values)
-        base, prerelease = values['version'].split('-', 1)
-        self.assertEqual(values['revision'], base.split('.')[3])
-        self.assertEqual(values['prerelease'], prerelease)
-        return values['version']
-
-    def test_first_beta_leads_up_to_the_next_hotfix(self):
-        stable = ('v1.3.0.05', 'v1.3.1.00', 'v1.3.1.01')
-        self.assertEqual('1.3.1.02-beta.1', self.planned(releases=stable, tags=stable))
-
-    def test_later_betas_count_up_from_releases_and_tags(self):
-        releases = ('v1.3.1.00', 'v1.3.1.01', 'v1.3.1.01-beta.7', 'v1.3.1.02-beta.1', 'v1.3.1.02-beta.2')
-        tags = releases + ('v1.3.1.02-beta.3',)
-        self.assertEqual('1.3.1.02-beta.4', self.planned(releases=releases, tags=tags))
-
-    def test_after_beta_cleanup_the_next_beta_is_newer_than_removed_releases(self):
-        # Cleanup keeps tags, including the highest counter of a now-superseded beta series.
-        self.assertEqual('1.3.1.03-beta.1', self.planned(releases=('v1.3.1.02',),
-                         tags=('v1.3.1.02', 'v1.3.1.02-beta.99')))
-
-    def test_betas_never_raise_the_stable_counter(self):
-        releases = ('v1.3.1.00', 'v1.3.1.01-beta.1', 'v1.3.1.01-beta.2')
-        self.assertEqual('1.3.1.01-beta.3', self.planned(releases=releases, tags=releases))
-
-    def test_a_raised_version_prefix_starts_at_00(self):
-        releases = ('v1.3.1.01', 'v1.3.1.02-beta.4')
-        self.assertEqual('1.4.0.00-beta.1', self.planned(prefix='1.4.0', releases=releases, tags=releases))
-
-    def test_the_bridge_release_counts_as_00(self):
-        self.assertEqual('1.3.0.01-beta.1',
-                         self.planned(prefix='1.3.0', releases=('v1.2.0', 'v1.3.0'), tags=('v1.3.0',)))
-
-    def test_counter_keeps_counting_past_99(self):
-        releases = ('v1.3.1.99', 'v1.3.1.100-beta.1')
-        self.assertEqual('1.3.1.100-beta.2', self.planned(releases=releases, tags=releases))
-
-    def test_skips_a_commit_that_is_no_longer_the_tip_of_dev(self):
-        result, values = self.plan(head='d' * 40)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual({'release': 'false'}, values)
-
-    def test_skips_a_commit_that_already_has_a_release(self):
-        result, values = self.plan(existing='https://example.com/releases/v1.3.1.02-beta.1')
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual({'release': 'false'}, values)
-
-    def test_refuses_a_malformed_version_prefix(self):
-        result, _ = self.plan(prefix='1.3')
-        self.assertNotEqual(0, result.returncode)
+    def test_refuses_a_version_from_the_other_channel(self):
+        for version, channel in (('1.3.1.02', 'beta'), ('1.3.1.02-beta.3', 'stable'), ('1.3.1.02', 'nightly')):
+            with self.subTest(version=version, channel=channel):
+                result, calls, _ = self.publish(version=version, channel=channel)
+                self.assertNotEqual(0, result.returncode, 'A release was published on the wrong channel')
+                self.assertEqual([], calls)
 
 
 @requires_bash
@@ -476,9 +394,9 @@ class PromotionReuseTests(unittest.TestCase):
         gh() {
           local args="$*" calls
           echo "gh $args" >>"$CALLS"
-          calls="$(grep -c '^gh .*beta.yml/runs' "$CALLS" || true)"
+          calls="$(grep -c '^gh .*release.yml/runs' "$CALLS" || true)"
           case "$args" in
-            *beta.yml/runs*'branch=dev&event=push&head_sha='*)
+            *release.yml/runs*'branch=dev&event=push&head_sha='*)
               if [ -n "$STUB_FAIL" ]; then echo '{"message":"Server Error"}'; return 1; fi
               if [ "$calls" -le "${STUB_PENDING:-0}" ]; then echo "7 in_progress https://example.com/runs/7"
               else echo "$STUB_RUN"; fi ;;
@@ -586,100 +504,12 @@ class PromotionReuseTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/validate.yml').read_text(encoding='utf-8')
         triggers = workflow.split('\non:\n', 1)[1].split('\npermissions:', 1)[0]
         self.assertNotIn('push:', triggers)
-        beta = (ROOT / '.github/workflows/beta.yml').read_text(encoding='utf-8')
-        # The reuse step looks the beta's aggregate job up by name.
-        self.assertIn('name: Validate beta\n', beta)
+        release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        # The reuse step looks the beta run's aggregate job up by name.
+        self.assertIn('  validate:\n    name: Validate\n', release)
         self.assertIn('  validate:\n    if:', workflow)
-        self.assertIn('"Validate beta / validate"', workflow)
-
-
-@requires_bash
-class ReleasePlanTests(unittest.TestCase):
-    """Runs the actual release planning step against a fake gh with a synthetic release history."""
-
-    SHA, PARENT = 'c' * 40, 'p' * 40
-    STUB = textwrap.dedent(r"""
-        gh() {
-          local args="$*" prefix
-          case "$args" in
-            *"contents/Directory.Build.props?ref=$SHA"*) props "$STUB_PREFIX" ;;
-            *"contents/Directory.Build.props?ref=$STUB_PARENT"*) props "$STUB_PREVIOUS" ;;
-            *commits/main*) echo "$STUB_HEAD" ;;
-            *"commits/$SHA"*) echo "$STUB_PARENT" ;;
-            *target_commitish*) if [ -n "$STUB_EXISTING" ]; then echo "$STUB_EXISTING"; fi ;;
-            *matching-refs/tags/*)
-              prefix="${args#*matching-refs/tags/}"
-              prefix="${prefix%% *}"
-              printf '%s\n' $STUB_TAGS | awk -v p="$prefix" 'index($0, p) == 1' ;;
-            */milestones*) ;;
-            */releases*) printf '%s\n' $STUB_RELEASES ;;
-            *) echo "unexpected gh call: $args" >&2; return 1 ;;
-          esac
-        }
-        props() { printf '<Project>\n  <PropertyGroup>\n    <VersionPrefix>%s</VersionPrefix>\n  </PropertyGroup>\n</Project>\n' "$1"; }
-    """)
-
-    def plan(self, prefix='1.4.0', previous=None, releases=(), tags=(), head=SHA, existing=''):
-        with tempfile.TemporaryDirectory(prefix='release-plan-') as temporary:
-            root = Path(temporary)
-            workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
-            body = workflow.split('      - id: plan\n', 1)[1].split('        run: |\n', 1)[1]
-            lines = []
-            for line in body.splitlines(keepends=True):
-                if line.strip() and not line.startswith(' ' * 10):
-                    break
-                lines.append(line)
-            script = root / 'plan.sh'
-            # GitHub runs bash steps with -eo pipefail.
-            script.write_text('set -eo pipefail\n' + self.STUB + textwrap.dedent(''.join(lines)),
-                              encoding='utf-8', newline='\n')
-            output, summary = root / 'output', root / 'summary'
-            output.touch()
-            environment = {**os.environ, 'REPO': 'example/project', 'SHA': self.SHA, 'STUB_PARENT': self.PARENT,
-                           'GITHUB_OUTPUT': str(output), 'GITHUB_STEP_SUMMARY': str(summary),
-                           'STUB_PREFIX': prefix, 'STUB_PREVIOUS': previous or prefix, 'STUB_HEAD': head,
-                           'STUB_EXISTING': existing, 'STUB_RELEASES': ' '.join(releases), 'STUB_TAGS': ' '.join(tags)}
-            result = subprocess.run([bash(), script.name], cwd=root, env=environment,
-                                    capture_output=True, text=True)
-            values = dict(line.split('=', 1) for line in output.read_text(encoding='utf-8').splitlines())
-            return result, values
-
-    def planned(self, **history):
-        result, values = self.plan(**history)
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual('true', values.get('release'), values)
-        self.assertEqual(values['revision'], values['version'].split('.')[3])
-        return values['version']
-
-    def test_a_raised_version_prefix_starts_at_00_even_after_only_betas(self):
-        history = ('v1.3.1.05', 'v1.4.0.00-beta.1')
-        self.assertEqual('1.4.0.00', self.planned(previous='1.3.1', releases=history, tags=history))
-
-    def test_the_next_merge_adds_one_to_the_counter(self):
-        history = ('v1.4.0.00', 'v1.4.0.01-beta.3')
-        self.assertEqual('1.4.0.01', self.planned(releases=history, tags=history))
-
-    def test_a_first_release_is_four_parts_and_never_a_bridge(self):
-        # Before 1.4.0, a .00 release with nothing newer than 1.2.0 published a three-part bridge.
-        self.assertEqual('2.0.0.00', self.planned(prefix='2.0.0', previous='1.4.0'))
-
-    def test_the_bridge_tag_counts_as_00(self):
-        self.assertEqual('1.3.0.01', self.planned(prefix='1.3.0', releases=('v1.3.0',), tags=('v1.3.0',)))
-
-    def test_refuses_a_raised_prefix_that_is_already_released(self):
-        result, _ = self.plan(previous='1.3.1', releases=('v1.4.0.00',), tags=('v1.4.0.00',))
-        self.assertNotEqual(0, result.returncode)
-        self.assertIn('already released', result.stdout)
-
-    def test_skips_a_commit_that_is_no_longer_the_tip_of_main(self):
-        result, values = self.plan(head='d' * 40)
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual({'release': 'false'}, values)
-
-    def test_skips_a_commit_that_already_has_a_release(self):
-        result, values = self.plan(existing='https://example.com/releases/v1.4.0.00')
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual({'release': 'false'}, values)
+        self.assertIn('"Validate / validate"', workflow)
+        self.assertFalse((ROOT / '.github/workflows/beta.yml').exists(), 'release.yml publishes betas too')
 
 
 if __name__ == '__main__':
