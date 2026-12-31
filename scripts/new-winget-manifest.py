@@ -1,8 +1,8 @@
 """Write the winget manifests for a published stable release.
 
-Use this once, for the first submission to microsoft/winget-pkgs. Later
-releases are submitted by .github/workflows/winget.yml, which starts from the
-manifests already in winget-pkgs. See docs/updates.md#install-with-winget.
+.github/workflows/winget.yml runs this for every stable release and submits the
+result to microsoft/winget-pkgs. Run it by hand for the first submission or to
+correct an open pull request. See docs/releases.md#winget.
 
     python scripts/new-winget-manifest.py --version 1.4.0.00 \\
         --sidecar medal-sync-1.4.0.00-setup-win-x64.exe.sha256 --out winget

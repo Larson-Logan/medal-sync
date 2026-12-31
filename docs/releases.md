@@ -405,12 +405,26 @@ and [security](../SECURITY.md) with it.
 ### winget
 
 Stable releases are submitted to the Windows Package Manager by the
-[winget workflow](../.github/workflows/winget.yml), which runs
-[Komac](https://github.com/russellbanks/Komac) to open a pull request in
-`microsoft/winget-pkgs` when a stable release is published. Betas are never
-submitted. Komac can only update a package that winget-pkgs already has, so
-the workflow skips each release with a warning until the first version is
-merged there by hand:
+[winget workflow](../.github/workflows/winget.yml) when they are published.
+It writes the manifests with `scripts/new-winget-manifest.py`, and
+[Komac](https://github.com/russellbanks/Komac) opens the pull request in
+`microsoft/winget-pkgs`. Betas are never submitted, and a version that already
+has an open pull request is refused.
+
+The script is the only source of the manifests. When a winget reviewer asks for
+a change, make it in the script and its test first, then update the open pull
+request with the script's output. A change made only in winget-pkgs is lost at
+the next release. The review requires:
+
+- schema and `ManifestVersion` 1.12 or later (`MANIFEST_VERSION`), the same in
+  all three files;
+- no `DisplayVersion`, because it equals `PackageVersion`;
+- a `PrivacyUrl` that opens the [privacy policy](../PRIVACY.md). Keep that file
+  on `dev` under the same name, and update it in the same pull request as any
+  change to what Medal Sync stores or sends.
+
+The workflow skips each release with a warning until the first version is
+merged in winget-pkgs by hand:
 
 1. After a stable release, write its manifests:
 
@@ -441,6 +455,8 @@ merged there by hand:
    [install with winget](updates.md#install-with-winget).
 
 Komac is pinned by version and SHA-256 in the workflow. Update both together.
+Komac writes its own schema version when it submits, so when you raise
+`MANIFEST_VERSION`, use a Komac release that supports the same version.
 
 Repository visibility, branch/tag rules and vulnerability reporting remain
 separate GitHub settings. No build or test deploys onto a live library.

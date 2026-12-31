@@ -22,6 +22,8 @@
 - A failed first install no longer leaves Medal Sync locked for the rest of the Windows session, and `set-medal-sync-exclusions.ps1` plans a `.stignore` named twice (once relative, once absolute, or in another case) only once.
 - Library metadata nested deeper than 64 levels no longer breaks review, reconciliation or relocation after a snapshot accepted it. Snapshots that list a table twice and Ascent sync state without its file list are now refused as invalid instead of being half-read.
 - Diagnostic summaries no longer redact their own words, such as `cloud` or `medal`, when a cloud target happens to have that name.
+- Add a [privacy policy](PRIVACY.md) covering what Medal Sync stores and sends, and correct the sign-in guide: in cloud mode Medal Sync reads the provider's access token from the credential file.
+- Each winget submission now uses the same tested manifests, with separate per-user and all-users installs and a privacy policy link.
 
 ## 1.8.0 — 2026-12-12
 
