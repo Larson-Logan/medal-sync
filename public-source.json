@@ -34,6 +34,7 @@
     "CONTRIBUTING.md": [],
     "Directory.Build.props": ["unit", "desktop", "storage"],
     "LICENSE": ["desktop"],
+    "PRIVACY.md": [],
     "README.md": [],
     "SECURITY.md": [],
     "SUPPORT.md": [],

@@ -63,7 +63,12 @@ class WingetManifestTests(unittest.TestCase):
         self.assertIn('Custom: /CURRENTUSER\n', installer)
         # Only per-user setup needs WinFsp from winget; all-users setup bundles it.
         self.assertEqual(1, installer.count('PackageIdentifier: WinFsp.WinFsp'))
-        self.assertTrue(installer.rstrip().endswith('ManifestVersion: 1.10.0'))
+        self.assertTrue(installer.rstrip().endswith('ManifestVersion: 1.28.0'))
+        # winget-pkgs rejects a DisplayVersion that only repeats PackageVersion.
+        self.assertNotIn('DisplayVersion', installer)
+        locale = (self.folder / 'LarsonLogan.MedalSync.locale.en-US.yaml').read_text(encoding='utf-8')
+        self.assertIn(f'PrivacyUrl: {winget.PRIVACY_URL}\n', locale)
+        self.assertTrue((ROOT / winget.PRIVACY_URL.rsplit('/', 1)[1]).is_file())
         self.assertIn('ReleaseDate: 2026-11-05\n', installer)
         for path in self.folder.iterdir():
             text = path.read_text(encoding='utf-8')

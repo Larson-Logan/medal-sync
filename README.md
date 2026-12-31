@@ -184,7 +184,7 @@ since the last version bump.
 More: [contributing](CONTRIBUTING.md) · [local development](docs/local-development.md) ·
 [tests](tests/README.md) · [changelog](CHANGELOG.md) ·
 [release process](docs/releases.md) · [versions and schemas](docs/versioning.md) ·
-[security](SECURITY.md) · [third-party dependencies](THIRD_PARTY.md)
+[security](SECURITY.md) · [privacy](PRIVACY.md) · [third-party dependencies](THIRD_PARTY.md)
 
 ## Help and contributing
 
