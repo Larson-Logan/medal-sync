@@ -32,6 +32,21 @@ public sealed class LibraryChangeReviewTests : IDisposable
     }
 
     [Fact]
+    public void Review_ReadsTitlesFromMetadataNestedDeeperThanTheJsonDefault()
+    {
+        // Snapshots accept 256 levels; the review must read the same metadata instead of throwing at 64.
+        string db = _fixture.CreateLibrary("review");
+        string nested = new string('[', 100) + new string(']', 100);
+        MedalFixture.AddContent(db, "deep", video: @"M:\Clips\Clips\deep.mp4", metadata: $$"""{"title":"Deep","n":{{nested}}}""");
+        var before = LibraryDatabase.ReadSnapshot(db, MedalFixture.AccountId);
+        using (var connection = MedalFixture.Open(db)) MedalFixture.Execute(connection, "DELETE FROM contents");
+        var after = LibraryDatabase.ReadSnapshot(db, MedalFixture.AccountId);
+        var review = new LibraryChangeReview("test-session", 2, before, after, MissingMediaAudit.Compare(before, after).Suspect.ToArray());
+
+        Assert.Contains("Deep (deep.mp4)", Assert.Single(review.Pages()), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ReviewReceipt_RetainsExactBeforeAndAcceptedLibraries()
     {
         if (!OperatingSystem.IsWindows()) return;

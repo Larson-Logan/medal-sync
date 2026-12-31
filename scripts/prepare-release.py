@@ -1,12 +1,19 @@
 """Prepare dev for its next promotion to main.
 
-Run it from a clone with current branches and tags, on a branch from dev; it
-changes the checked-out files and compares the checked-out commit with main:
+Run it from a clone of this repository with the GitHub CLI signed in:
+
+    python scripts/prepare-release.py --dry-run --open-pr   # show the plan only
+    python scripts/prepare-release.py --open-pr             # push it and open the pull request
+
+With --open-pr it fetches main, dev and tags, prepares origin/dev in a
+temporary worktree, so the checkout you run it from is never changed, pushes
+the result as release/prepare-VERSION and opens its pull request into dev
+with the GitHub CLI. Without it, it changes the checked-out files and
+compares the checked-out commit with --main:
 
     git fetch origin main dev --tags
     git switch -c release/prepare origin/dev
-    python scripts/prepare-release.py --dry-run   # show the plan only
-    python scripts/prepare-release.py             # update the two files
+    python scripts/prepare-release.py
 
 It chooses the release the same way as the promotion check
 (scripts/check-promotion.py), from the typed commit subjects that dev has and
@@ -21,17 +28,19 @@ It then renames `## Unreleased` in CHANGELOG.md to the release heading, such
 as `## 1.5.0 — 2026-11-20` or `## 1.4.0.01 — 2026-11-20`, and starts a new
 empty `## Unreleased` above it. A section prepared earlier for a release that
 never shipped, such as a hotfix that a later feature turned into a new minor
-version, folds into that heading. Commit the result, open a pull request to dev
-titled with the printed title, and promote dev to main once it merges. The
-printed summary lists the promoted pull requests for the promotion's
-description. Only the standard library is used.
+version, folds into that heading. Merge the pull request titled with the
+printed title, and promote dev to main once it merges. The printed summary
+lists the promoted pull requests for the promotion's description. Only the
+standard library is used.
 """
 import argparse
 import datetime
 import importlib.util
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location('check_promotion', Path(__file__).with_name('check-promotion.py'))
@@ -40,6 +49,8 @@ _spec.loader.exec_module(promotion)
 PromotionError = promotion.PromotionError
 
 PLACEHOLDER = '- Internal changes only; see the release notes.'
+# The GitHub CLI command; tests replace it with a stand-in.
+GH = ['gh']
 
 
 def plan(root, main, date, dev='HEAD'):
@@ -137,25 +148,63 @@ def summary(result):
     return '\n'.join(lines) + '\n'
 
 
+def open_pull_request(root, remote, date, dry_run=False):
+    """Prepare remote's dev in a temporary worktree, push it and open its pull request into dev."""
+    promotion.git(root, 'fetch', '--quiet', remote, 'main', 'dev', '--tags')
+    with tempfile.TemporaryDirectory(prefix='medal-sync-release-') as temporary:
+        work = Path(temporary) / 'dev'
+        promotion.git(root, 'worktree', 'add', '--quiet', '--detach', str(work), f'{remote}/dev')
+        try:
+            result = plan(work, f'{remote}/main', date)
+            if dry_run or not result['changes']:
+                return result, None
+            for path, content in result['changes'].items():
+                path.write_text(content, encoding='utf-8', newline='\n')
+            title = f'release: prepare {result["name"]}'
+            branch = f'release/prepare-{result["name"]}'
+            promotion.git(work, 'commit', '--quiet', '--all', '--message', title)
+            promotion.git(work, 'push', '--quiet', remote, f'HEAD:refs/heads/{branch}')
+            created = subprocess.run([*GH, 'pr', 'create', '--base', 'dev', '--head', branch, '--title', title,
+                                      '--body', summary(result)], cwd=work, capture_output=True, text=True,
+                                     encoding='utf-8')
+            if created.returncode:
+                raise PromotionError(f'Pushed {branch}, but the pull request could not be opened: '
+                                     f'{created.stderr.strip()}. Open it into dev titled "{title}".')
+            return result, created.stdout.strip()
+        finally:
+            promotion.git(root, 'worktree', 'remove', '--force', str(work))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
     parser.add_argument('--main', default='origin/main', help='current main commit (default: origin/main)')
     parser.add_argument('--date', default=datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
                         help='release date for the changelog heading (default: today, UTC)')
-    parser.add_argument('--dry-run', action='store_true', help='print the plan without changing files')
+    parser.add_argument('--dry-run', action='store_true', help='print the plan without changing anything')
+    parser.add_argument('--open-pr', action='store_true',
+                        help='prepare REMOTE/dev in a temporary worktree, push release/prepare-VERSION '
+                             'and open its pull request into dev')
+    parser.add_argument('--remote', default='origin', help='remote for --open-pr (default: origin)')
     parser.add_argument('--root', default=str(ROOT), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if not promotion.is_date(args.date):
         parser.error('--date must be a real date written as YYYY-MM-DD.')
+    url = None
     try:
-        result = plan(args.root, args.main, args.date)
+        if args.open_pr:
+            result, url = open_pull_request(args.root, args.remote, args.date, args.dry_run)
+        else:
+            result = plan(args.root, args.main, args.date)
     except PromotionError as error:
         print(f'error: {error}', file=sys.stderr)
         return 1
-    if not args.dry_run:
+    if not args.dry_run and not args.open_pr:
         for path, content in result['changes'].items():
             path.write_text(content, encoding='utf-8', newline='\n')
     print(summary(result), end='')
+    if url:
+        print(f'\nOpened {url}\nOnce it merges and its beta is published, promote dev: open a pull request '
+              f'from dev to main titled "Promote dev: {result["name"]}".')
     return 0
 
 

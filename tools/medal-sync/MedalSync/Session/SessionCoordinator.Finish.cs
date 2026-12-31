@@ -102,8 +102,8 @@ internal sealed partial class SessionCoordinator
         shutdown?.RequireTime();
         assets.RequireServer();
         shutdown?.RequireTime();
-        var snapshot = library.Read();
         var start = store.Generations.Read(journal.CommittedGeneration);
+        var snapshot = ReadShared(start.Snapshot);
         var lost = LostEntries(start.Snapshot, snapshot);
         if (lost.Count > 0 && !options.AcceptLibraryChanges)
         {
@@ -119,7 +119,7 @@ internal sealed partial class SessionCoordinator
                     return new FinishOutcome(FinishStatus.Blocked,
                         "Library changes were not accepted. The session and cached files are retained. Open Medal Library to review again.",
                         journal.CommittedGeneration);
-                if (medal.IsRunning() || store.ReadJournal() != journal || library.Read().Digest() != snapshot.Digest())
+                if (medal.IsRunning() || store.ReadJournal() != journal || ReadShared(start.Snapshot).Digest() != snapshot.Digest())
                     return new FinishOutcome(FinishStatus.Blocked,
                         "The session or library changed during review. Nothing was published; open Medal Library to review again.",
                         journal.CommittedGeneration);
@@ -138,7 +138,7 @@ internal sealed partial class SessionCoordinator
         var replicated = replication?.Publish(snapshot) ?? ReplicationResult.None;
         Report(SessionPhase.Verifying, "Verifying server files, stopping the clip drive and committing the library. Wait for Ready.", session, replica: "Primary storage");
         if (Reopened(session) is { } duringReplication) return duringReplication;
-        if (library.Read().Digest() != snapshot.Digest())
+        if (ReadShared(start.Snapshot).Digest() != snapshot.Digest())
             return new FinishOutcome(FinishStatus.Blocked, "The library changed during replication; retry finish on this PC.", journal.CommittedGeneration);
         var onServer = assets.OnServer(snapshot);
         shutdown?.RequireTime();
@@ -153,13 +153,18 @@ internal sealed partial class SessionCoordinator
         {
             return new FinishOutcome(FinishStatus.Blocked, "The clip drive did not stop; it may still be in use.", journal.CommittedGeneration);
         }
+        // Uploads drained before the long verification above, but the drive stayed writable. A file written to it
+        // since (dragged into the clip folder, or saved by another program) is still only in this session's cache,
+        // and publishing would delete that cache. The next finish restarts the drive and uploads it first.
+        if (mount.StoppedCacheMayHoldUploads(session))
+            return new FinishOutcome(FinishStatus.Pending, UnsentAfterDrain, journal.CommittedGeneration);
         // Once more after the drive stopped: the snapshot above must still be
         // the library Medal left behind when it is published.
         if (Reopened(session) is { } late) return late;
         if (compatibility is not null && compatibility.RequirePublish() != publishVersions)
             throw new IncompatibleLibraryException("Medal updated while the handoff was being verified. Retry finish on this PC; ownership and cache are retained.");
         shutdown?.RequireTime();
-        if (library.Read().Digest() != snapshot.Digest())
+        if (ReadShared(start.Snapshot).Digest() != snapshot.Digest())
             return new FinishOutcome(FinishStatus.Blocked,
                 "The library changed during final verification; ownership and cache are retained. Retry finish on this PC.", journal.CommittedGeneration);
         journal = store.Update(r =>
@@ -180,6 +185,12 @@ internal sealed partial class SessionCoordinator
         var published = Publish(journal, session, snapshot, onServer, publishVersions);
         return published with { Message = published.Message + Deferred(replicated) };
     }
+
+    /// <summary>
+    /// The local library in the schema of the generation this session started from, so a PC whose
+    /// Medal is a schema behind publishes every column the shared library already has.
+    /// </summary>
+    private LibrarySnapshot ReadShared(LibrarySnapshot start) => MedalSchema.Lift(library.Read(), start, library.DroppedColumns());
 
     /// <summary>
     /// Medal opened again (Start menu, a medal:// link, its updater) before the
@@ -344,6 +355,9 @@ internal sealed partial class SessionCoordinator
         }
     }
 
+    internal const string UnsentAfterDrain =
+        "Files were written to the clip drive while the switch was being verified. They upload before switching; ownership and cache are retained.";
+
     internal const string StoppedDriveAtShutdown =
         "Windows stopped the clip drive before its last uploads finished, and the drive cannot restart while Windows shuts down. "
         + "The unsent clips stay on this PC, which keeps the library; they upload and the switch finishes at next sign-in.";
@@ -391,7 +405,7 @@ internal sealed partial class SessionCoordinator
         {
             IEnumerable<string?> paths = change.Kind == MediaChangeKind.PathCleared
                 ? [change.Before]
-                : AssetInventory.PathColumns.Select(c => TableSnapshot.Text(rows[change.ContentId][contents.ColumnIndex(c)]));
+                : AssetInventory.PathsIn(contents).Select(c => TableSnapshot.Text(rows[change.ContentId][contents.ColumnIndex(c)]));
             if (paths.Any(p => p is not null && (checker ?? assets).ExistsOnServer(p))) lost.Add(change.Before ?? change.ContentId);
         }
         return lost;

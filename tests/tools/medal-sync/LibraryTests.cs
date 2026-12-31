@@ -38,6 +38,44 @@ public sealed class LibraryTests : IDisposable
         Assert.True(schema.IsSupported);
     }
 
+    [Fact]
+    public void Schema6RestoresSchema5AndRebuildsDerivedTagIndexes()
+    {
+        string source = _fixture.CreateLibrary("source");
+        MedalFixture.UpgradeToSchema5(source);
+        MedalFixture.AddContent(source, "clip", metadata: """{"tags":["clutch"],"userTags":[{"userId":"friend"}]}""");
+        var snapshot = LibraryDatabase.ReadSnapshot(source, MedalFixture.AccountId);
+        string target = _fixture.CreateLibrary("target");
+        MedalFixture.UpgradeToSchema5(target);
+        MedalFixture.UpgradeFromSchema5To6(target);
+        MedalFixture.AddContent(target, "old", metadata: """{"tags":["old"],"userTags":[{"userId":"old"}]}""");
+        string settingsBefore = MedalFixture.Settings(target);
+
+        Assert.True(LibraryRestorer.Restore(target, snapshot, Options(), Now).Changed);
+
+        var restored = LibraryDatabase.ReadSnapshot(target, MedalFixture.AccountId);
+        Assert.Equal(6, restored.SchemaVersion);
+        Assert.Equal(snapshot.Digest(), MedalSchema.Lift(restored, snapshot).Digest());
+        Assert.Equal(settingsBefore, MedalFixture.Settings(target));
+        using var db = MedalFixture.Open(target);
+        Assert.Equal(4L, MedalSchema.Read(db).DefinitionsVersion);
+        Assert.Equal("clutch:1", MedalSchema.Scalar<string>(db, null, "SELECT group_concat(tag || ':' || count) FROM content_tag_counts"));
+        Assert.Equal("clip:friend", MedalSchema.Scalar<string>(db, null, "SELECT group_concat(local_content_id || ':' || user_id) FROM content_user_tags"));
+    }
+
+    [Fact]
+    public void Schema6RefusesMismatchedCounterDefinitions()
+    {
+        string library = _fixture.CreateLibrary("schema-6");
+        MedalFixture.UpgradeToSchema5(library);
+        MedalFixture.UpgradeFromSchema5To6(library);
+        using (var db = MedalFixture.Open(library))
+            MedalFixture.Execute(db, "UPDATE content_counts SET count = 3 WHERE key = '__defsVersion'");
+
+        var error = Assert.Throws<IncompatibleLibraryException>(() => LibraryDatabase.ReadSnapshot(library, MedalFixture.AccountId));
+        Assert.Contains("user_version 6, definitions 3", error.Message, StringComparison.Ordinal);
+    }
+
     private static LibrarySnapshot Synthetic(IEnumerable<string> ids, string padding = "")
     {
         TableSnapshot Table(string name, string key) => new(name, [key, "n", "note"],
@@ -73,6 +111,18 @@ public sealed class LibraryTests : IDisposable
         Assert.Equal(sorted.Table("contents").Rows.Select(r => TableSnapshot.Text(r[0])), shuffled.Table("contents").Rows.Select(r => TableSnapshot.Text(r[0])));
         Assert.Contains("twice", Assert.Throws<InvalidDataException>(() => Synthetic(["a", "b", "a"])).Message, StringComparison.Ordinal);
         Assert.Contains("twice", Assert.Throws<InvalidDataException>(() => Synthetic(["a", "a"])).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Snapshot_FileListingATableTwiceIsInvalidData()
+    {
+        var snapshot = Synthetic(["a"]);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(snapshot.ToCanonicalJson())!;
+        var tables = json["tables"]!.AsArray();
+        tables.Add(tables[0]!.DeepClone());
+
+        var error = Assert.Throws<InvalidDataException>(() => LibrarySnapshot.FromCanonicalJson(System.Text.Encoding.UTF8.GetBytes(json.ToJsonString())));
+        Assert.Contains("'contents' table twice", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -315,6 +365,22 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void Restore_RefusesWhenAnEntryIsWrittenAfterTheBackupWithoutAnExpectedDigest()
+    {
+        // Session restore and enrollment pass no expected digest; Medal may still write while the backup runs.
+        var snapshot = LibraryDatabase.ReadSnapshot(SourceWithClips(), MedalFixture.AccountId);
+        string destination = _fixture.CreateLibrary("second-pc");
+        MedalFixture.AddContent(destination, "local");
+
+        Assert.Throws<UnsafeOperationException>(() => LibraryRestorer.Restore(destination, snapshot, Options(), Now,
+            afterBackup: _ => MedalFixture.AddContent(destination, "written-during-backup")));
+
+        var after = LibraryDatabase.ReadSnapshot(destination, MedalFixture.AccountId);
+        Assert.Contains(after.Table("contents").Rows, r => r.Any(c => c is TextCell { Value: "written-during-backup" }));
+        Assert.Contains(after.Table("contents").Rows, r => r.Any(c => c is TextCell { Value: "local" }));
+    }
+
+    [Fact]
     public void Restore_AKeptBackupOutlivesLaterOrdinaryRestores()
     {
         // This PC has an entry that was never shared; a shared snapshot replaces it with KeepBackup.
@@ -359,6 +425,27 @@ public sealed class LibraryTests : IDisposable
         Assert.Equal(2, removed.Count);
         Assert.Equal(2, DatabaseBackup.List(backups, MedalFixture.AccountId).Count);
         Assert.True(File.Exists(Path.Combine(backups, "medal-library-12345-not-a-stamp.db")));
+    }
+
+    [Fact]
+    public void Create_RemovesTheCopyWhenTheBackupFails()
+    {
+        string library = _fixture.CreateLibrary("first-pc");
+        string backups = _fixture.PathFor("backups");
+        string good;
+        using (var connection = LibraryDatabase.OpenReadOnly(library))
+        {
+            good = DatabaseBackup.Create(connection, backups, MedalFixture.AccountId, Now);
+        }
+        using var closed = LibraryDatabase.OpenReadOnly(library);
+        closed.Close();
+
+        // The failed copy would sort newest; it must not be offered for recovery or counted by Prune.
+        Assert.Throws<InvalidOperationException>(() =>
+            DatabaseBackup.Create(closed, backups, MedalFixture.AccountId, Now.AddMinutes(1)));
+
+        Assert.Equal(good, Assert.Single(DatabaseBackup.List(backups, MedalFixture.AccountId)));
+        Assert.Equal(good, Assert.Single(Directory.GetFiles(backups)));
     }
 
     [Fact]

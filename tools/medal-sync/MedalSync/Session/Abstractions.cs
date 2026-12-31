@@ -36,6 +36,12 @@ internal interface ILocalLibrary
 
     LibrarySnapshot Read();
 
+    /// <summary>
+    /// Columns of the shared library that the last restore had to drop because this PC's Medal
+    /// used an older schema. Their values come from the shared generation when this PC publishes.
+    /// </summary>
+    IReadOnlyCollection<string> DroppedColumns() => [];
+
     /// <summary>Whether the local DB is an exact device-specific projection of the supplied shared snapshot.</summary>
     bool MatchesLocalProjection(LibrarySnapshot snapshot) => false;
 
@@ -74,6 +80,13 @@ internal interface IClipMount
     /// no files, or only clean copies of storage. Unknown cache state is false.
     /// </summary>
     bool StoppedCacheHoldsNoUploads(string session) => false;
+
+    /// <summary>
+    /// True when the drive is stopped and this session's cache may still hold a write a restarted drive would upload,
+    /// such as a file written to the drive after uploads drained while the handoff was being verified. Only such a
+    /// cache must not be removed. A mount with no cache of its own, such as direct storage, never holds one.
+    /// </summary>
+    bool StoppedCacheMayHoldUploads(string session) => false;
 
     /// <summary>
     /// Applies the configured upload limit for recording, or for finishing uploads after Medal exits.

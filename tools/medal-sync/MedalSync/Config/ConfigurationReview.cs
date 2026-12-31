@@ -19,7 +19,7 @@ internal sealed class ConfigurationReview
         State = state;
         RequireOrdinaryPath(state.ConfigPath);
         RequireOrdinaryPath(Path.Combine(state.Root, "device.json"));
-        _bytes = Json.Serialize(config);
+        _bytes = ConfigFile.Serialize(config);
         _previous = File.Exists(state.ConfigPath) ? File.ReadAllBytes(state.ConfigPath) : null;
         _device = Fingerprint(Path.Combine(state.Root, "device.json"));
         _newLibrary = newLibrary;
@@ -37,6 +37,7 @@ internal sealed class ConfigurationReview
             existing.Validate();
             if (newLibrary || existing.LibraryId != config.LibraryId || existing.AccountId != config.AccountId)
                 throw new UnsafeOperationException("An existing setup keeps its account and library ID. Recover its original configuration instead of creating another identity.");
+            RequireLocalCopyLevel(existing, config);
             if (validateExisting is not null) validateExisting(existing);
             else validateEnvironment(existing, false); // A new clean destination cannot conceal original ownership.
         }
@@ -71,6 +72,24 @@ internal sealed class ConfigurationReview
         + " Authorize cloud providers separately with rclone config. No journal, mount, Medal database or startup entry is changed here.";
 
     private static string Requirement(bool required) => required ? "required" : "optional";
+
+    /// <summary>
+    /// The clip drive shows the persistent local copy folder itself, and Medal finds its clips in the capture folder
+    /// beneath it. A new local copy inside the current one (such as its Clips folder) or above it would move the drive
+    /// to the wrong level of the collection, so Medal would look for every clip in the wrong place.
+    /// </summary>
+    internal static void RequireLocalCopyLevel(MedalSyncConfig existing, MedalSyncConfig proposed)
+    {
+        if (existing.Replication?.LocalCopyRoot is not { } before || proposed.Replication?.LocalCopyRoot is not { } after) return;
+        if (!WindowsPath.TryParse(before, out var current, out _) || !WindowsPath.TryParse(after, out var chosen, out _)) return;
+        if (current.Equals(chosen) || !(chosen.IsWithin(current) || current.IsWithin(chosen))) return;
+        if (!Directory.Exists(existing.MountedCapture.Display)) return; // No collection there yet to misplace.
+        throw new UnsafeOperationException(
+            $"The persistent local copy '{chosen.Display}' is {(chosen.IsWithin(current) ? "inside" : "above")} this PC's current local copy "
+            + $"'{current.Display}'. The clip drive shows the local copy folder itself, so Medal would look for its clips in "
+            + $"'{proposed.MountedCapture.Display}' instead of '{existing.MountedCapture.Display}'. "
+            + $"Keep '{current.Display}', or choose an empty folder elsewhere to start a new local copy.");
+    }
 
     private string TargetChanges()
     {

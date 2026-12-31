@@ -33,6 +33,7 @@ internal sealed class WindowsConfigurationWizard : Form
     private readonly Button _next = new() { Text = "&Review", AutoSize = true };
     private readonly Button _save = new() { Text = "&Confirm and save", AutoSize = true, Enabled = false };
     private readonly Button _back = new() { Text = "&Back", AutoSize = true, Enabled = false };
+    private readonly Button _cancel = new() { Text = "Ca&ncel", AutoSize = true, DialogResult = DialogResult.Cancel };
     private readonly Label _message = new() { AutoSize = true, MaximumSize = new Size(750, 0), AccessibleName = "Setup result" };
     private ConfigurationReview? _proposal;
     private bool _busy;
@@ -42,7 +43,7 @@ internal sealed class WindowsConfigurationWizard : Form
     private bool _setupReviewed;
     private string? _setupConfigDigest;
     private string? _setupReviewDirectory;
-    private readonly Func<string, CloudProvider?, string?, CancellationToken, SignInResult> _signIn;
+    private readonly Func<string, string, CloudProvider?, string?, CancellationToken, SignInResult> _signIn;
     private readonly ComboBox _provider = new() { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Cloud provider to sign in to" };
     private readonly TextBox _signInRemote = new() { AccessibleName = "rclone remote name to create or sign in again", Width = 140 };
     private readonly Button _signInButton = new() { Text = "Sign &in", AutoSize = true, AccessibleName = "Sign in to the provider in your browser" };
@@ -77,22 +78,23 @@ internal sealed class WindowsConfigurationWizard : Form
     public static int Run(LocalState state)
     {
         Application.EnableVisualStyles();
-        try
-        {
-            using var wizard = new WindowsConfigurationWizard(state);
-            return wizard.ShowDialog() == DialogResult.OK ? 0 : 1;
-        }
+        // Before the first window: an exception no handler expects leaves ShowDialog, so Program.Main logs it,
+        // instead of WinForms' own crash dialog.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+        WindowsConfigurationWizard wizard;
+        try { wizard = new WindowsConfigurationWizard(state); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or MedalSyncException)
         {
             MessageBox.Show(ex.Message + "\r\nRecover the existing configuration at " + state.ConfigPath + " before trying again.",
                 "Medal Sync configuration", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return 1;
         }
+        using (wizard) return wizard.ShowDialog() == DialogResult.OK ? 0 : 1;
     }
 
     internal WindowsConfigurationWizard(LocalState state, Action<MedalSyncConfig, bool>? validate = null, Func<IDisposable>? acquireGuard = null,
         Func<string>? detectAccount = null, Func<string[], (int Code, string Text)>? runSetupCommand = null,
-        Func<string, CloudProvider?, string?, CancellationToken, SignInResult>? signIn = null,
+        Func<string, string, CloudProvider?, string?, CancellationToken, SignInResult>? signIn = null,
         Action<string>? openLink = null, Func<string, string, string, string>? reserveCloudJournal = null)
     {
         _state = state;
@@ -101,7 +103,7 @@ internal sealed class WindowsConfigurationWizard : Form
         _reserveCloudJournal = reserveCloudJournal ?? (validate is null ? CloudJournalProvider.Reserve
             : (_, _, _) => throw new InvalidOperationException("Tests must provide an isolated cloud journal reservation."));
         _signIn = signIn ?? (validate is null ? SignInWithRclone
-            : (_, _, _, _) => throw new InvalidOperationException("Tests must provide an isolated sign-in."));
+            : (_, _, _, _, _) => throw new InvalidOperationException("Tests must provide an isolated sign-in."));
         _runSetupCommand = runSetupCommand ?? (validate is null ? RunSetupCommand
             : _ => throw new InvalidOperationException("Tests must provide an isolated library setup command."));
         _validate = validate ?? ValidateEnvironment;
@@ -202,14 +204,15 @@ internal sealed class WindowsConfigurationWizard : Form
         layout.Controls.Add(content, 0, 1);
         layout.Controls.Add(_message, 0, 2);
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true };
-        var cancel = new Button { Text = "Ca&ncel", AutoSize = true, DialogResult = DialogResult.Cancel };
-        buttons.Controls.AddRange([_back, _next, _save, cancel]);
-        CancelButton = cancel;
+        buttons.Controls.AddRange([_back, _next, _save, _cancel]);
+        CancelButton = _cancel;
         AcceptButton = _next;
         _next.Click += async (_, _) => { if (_librarySetup is null) await Review(); else await ReviewLibrary(); };
         _back.Click += (_, _) => { _proposal = null; _review.Visible = false; _edit.Visible = true; _next.Enabled = true; _save.Enabled = _back.Enabled = false; AcceptButton = _next; };
         _save.Click += async (_, _) => { if (_librarySetup is null) await Save(); else await ApplyLibrary(); };
-        FormClosing += (_, e) => { if (_busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
+        // Cancel, Escape and the title bar never end the process while work runs: a modal dialog closed through its
+        // DialogResult reports CloseReason.None, not UserClosing.
+        FormClosing += (_, e) => { if (_busy && e.CloseReason is CloseReason.UserClosing or CloseReason.None) e.Cancel = true; };
         layout.Controls.Add(buttons, 0, 3);
         Controls.Add(layout);
         if (_librarySetup is not null) ShowLibrarySetup();
@@ -517,6 +520,7 @@ internal sealed class WindowsConfigurationWizard : Form
         _signInRemote.Text = remote;
         var provider = (CloudProvider)_provider.SelectedIndex;
         string? configured = _fields["cloudConfig"].Text.Trim() is { Length: > 0 } path ? path : null;
+        string rclone = Environment.ExpandEnvironmentVariables(_fields["rclone"].Text.Trim());
         using var cancel = new CancellationTokenSource();
         _signInCancel = cancel;
         _busy = true;
@@ -525,7 +529,7 @@ internal sealed class WindowsConfigurationWizard : Form
         SetHint("signIn", "Waiting for you to finish signing in in your browser. Choose Cancel sign-in to stop; nothing is saved until the check passes.");
         try
         {
-            var result = await Task.Run(() => _signIn(remote, provider, configured, cancel.Token));
+            var result = await Task.Run(() => _signIn(rclone, remote, provider, configured, cancel.Token));
             if (_ending) return;
             if (result.Succeeded)
             {
@@ -549,11 +553,10 @@ internal sealed class WindowsConfigurationWizard : Form
         }
     }
 
-    private SignInResult SignInWithRclone(string remote, CloudProvider? provider, string? configPath, CancellationToken cancel)
+    private SignInResult SignInWithRclone(string rclone, string remote, CloudProvider? provider, string? configPath, CancellationToken cancel)
     {
         // Runs on one worker thread from start to end, which the instance lock (a mutex) requires.
         using var instance = SignInCommands.HoldNoSession(_existing);
-        string rclone = Environment.ExpandEnvironmentVariables(_fields["rclone"].Text.Trim());
         if (!File.Exists(rclone)) throw new UnsafeOperationException("The rclone executable is missing. Select the bundled rclone.exe before signing in.");
         return new ProviderSignIn(rclone, _state).SignIn(remote, provider, configPath, cancel);
     }
@@ -856,7 +859,11 @@ internal sealed class WindowsConfigurationWizard : Form
 
     protected override void WndProc(ref Message message)
     {
+        // WM_QUERYENDSESSION: no new work while Windows asks to end the session.
         if (message.Msg == 0x11) { _ending = true; message.Result = (IntPtr)1; return; }
+        // WM_ENDSESSION with wParam 0: the shutdown was canceled, so every action works again. Like the query, it is
+        // not passed on, so the form keeps no shutdown close reason that a later Cancel would report.
+        if (message.Msg == 0x16 && message.WParam == IntPtr.Zero) { _ending = false; message.Result = IntPtr.Zero; return; }
         base.WndProc(ref message);
     }
 }

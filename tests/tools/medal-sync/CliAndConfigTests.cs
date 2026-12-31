@@ -94,8 +94,10 @@ public sealed class CliAndConfigTests : IDisposable
         AssertCommandsStartLines(sections[1], stateChangingCommands);
     }
 
-    [Fact]
-    public void Snapshot_ExportVerifyAndDryRunAgainstAFixture()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Snapshot_ExportVerifyAndDryRunAgainstAFixture(bool upgradeBeforeRestore)
     {
         string db = Library();
         string file = _fixture.PathFor("snapshot.json");
@@ -109,6 +111,7 @@ public sealed class CliAndConfigTests : IDisposable
         Assert.Equal(0, verify.Code);
         Assert.Contains("supported", verify.Output, StringComparison.Ordinal);
 
+        if (upgradeBeforeRestore) MedalFixture.UpgradeToSchema5(db);
         string before = MedalFixture.Settings(db);
         var dry = Run("dry-run-restore", "--in", file, "--db", db);
         Assert.True(dry.Code == 0, dry.Output + dry.Error);
@@ -559,5 +562,28 @@ public sealed class CliAndConfigTests : IDisposable
         string ready = InventoryText.Render(Report(excluded: true, winFsp: "installed"));
         Assert.DoesNotContain("before any clip moves", ready);
         Assert.Contains("Blockers before Gate B:", ready); // the unreadable library still blocks
+    }
+
+    [Fact]
+    public void SetupReportSavesTheResultOnce()
+    {
+        string report = _fixture.PathFor("ready.txt");
+        var output = new StringWriter();
+        Assert.True(SetupCommands.TryWriteReport(report, "Ready for program installation.", output));
+        Assert.Equal("Ready for program installation.", File.ReadAllText(report));
+        // Never overwrite an existing file: setup names a fresh report for each check.
+        Assert.False(SetupCommands.TryWriteReport(report, "other", output));
+        Assert.Equal("Ready for program installation.", File.ReadAllText(report));
+    }
+
+    [Fact]
+    public void SetupReportThatCannotBeSavedFailsWithoutCrashing()
+    {
+        // An elevated setup's protected temporary folder refused the non-elevated checker this way.
+        string report = _fixture.PathFor("missing-folder", "ready.txt");
+        var output = new StringWriter();
+        Assert.False(SetupCommands.TryWriteReport(report, "Ready for program installation.", output));
+        Assert.Contains("Could not save the readiness result for setup", output.ToString());
+        Assert.False(File.Exists(report));
     }
 }

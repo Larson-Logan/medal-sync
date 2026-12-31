@@ -63,12 +63,33 @@ class WingetManifestTests(unittest.TestCase):
         self.assertIn('Custom: /CURRENTUSER\n', installer)
         # Only per-user setup needs WinFsp from winget; all-users setup bundles it.
         self.assertEqual(1, installer.count('PackageIdentifier: WinFsp.WinFsp'))
-        self.assertTrue(installer.rstrip().endswith('ManifestVersion: 1.10.0'))
+        self.assertTrue(installer.rstrip().endswith('ManifestVersion: 1.28.0'))
+        # winget-pkgs rejects a DisplayVersion that only repeats PackageVersion.
+        self.assertNotIn('DisplayVersion', installer)
+        locale = (self.folder / 'LarsonLogan.MedalSync.locale.en-US.yaml').read_text(encoding='utf-8')
+        self.assertIn(f'PrivacyUrl: {winget.PRIVACY_URL}\n', locale)
+        self.assertTrue((ROOT / winget.PRIVACY_URL.rsplit('/', 1)[1]).is_file())
         self.assertIn('ReleaseDate: 2026-11-05\n', installer)
         for path in self.folder.iterdir():
             text = path.read_text(encoding='utf-8')
             self.assertIn(f'PackageVersion: {VERSION}\n', text)
             self.assertNotIn('\t', text)
+
+    def test_every_manifest_uses_one_accepted_schema_version(self):
+        self.assertEqual(0, self.run_script('--version', VERSION, '--sha256', HASH)[0])
+        # winget-pkgs rejects manifest versions below 1.12.
+        self.assertGreaterEqual(tuple(map(int, winget.MANIFEST_VERSION.split('.'))), (1, 12, 0))
+        for path in self.folder.iterdir():
+            text = path.read_text(encoding='utf-8')
+            self.assertIn(f'.{winget.MANIFEST_VERSION}.schema.json\n', text.splitlines(keepends=True)[0])
+            self.assertTrue(text.endswith(f'ManifestVersion: {winget.MANIFEST_VERSION}\n'))
+
+    def test_the_workflow_submits_these_manifests(self):
+        # `komac update` would rebuild the installers and lose the per-user and all-users entries.
+        workflow = (ROOT / '.github/workflows/winget.yml').read_text(encoding='utf-8')
+        self.assertIn('python3 scripts/new-winget-manifest.py ', workflow)
+        self.assertIn('/komac" submit ', workflow)
+        self.assertNotIn('/komac" update ', workflow)
 
     def test_refuses_betas_bad_hashes_and_mismatched_sidecars(self):
         sidecar = self.out / 'other.sha256'

@@ -469,6 +469,8 @@ public sealed partial class SessionTests
     [InlineData("UUHUUH", 0)]
     [InlineData("UUUU", 1)]
     [InlineData("X", 1)]
+    [InlineData("EHEH", 0)]
+    [InlineData("EEEE", 1)]
     public void Supervise_ConfirmsStatusTimeoutsButReportsDefiniteFailuresImmediately(string observations, int warnings)
     {
         var pc = Computer(FirstPc, "first");
@@ -480,6 +482,8 @@ public sealed partial class SessionTests
             {
                 'H' => new MountHealth(true, "ok"),
                 'U' => new MountHealth(false, "status timeout", Retryable: true),
+                // A check that throws, like a marker read over a dropped share, counts as an unknown status.
+                'E' => (MountHealth?)null,
                 _ => new MountHealth(false, "wrong library marker"),
             });
         }

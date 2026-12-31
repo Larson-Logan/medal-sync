@@ -115,6 +115,9 @@ internal sealed class Retention(MedalSyncConfig config, LocalState state, Device
         }
 
         Local(items, journal, policy, keepAfter);
+        if (items.Any(i => i.Kind == MediaRefresh && HoldsPreservedMedia(Path.Combine(state.Root, i.Name.Replace('/', '\\')))))
+            warnings.Add("A media refresh backup holds clip versions this PC kept before the refresh (a previous folder or partial-* files), "
+                + "which may be their only copy. Open or copy any you still need before applying.");
         var plan = new RetentionPlan(RetentionPlan.CurrentFormat, id ?? Guid.NewGuid().ToString("N"), config.LibraryId, device.DeviceId,
             journal.CommittedGeneration, journal.Revision, now, policy, chain.Select(c => c.Generation).ToArray(),
             items.OrderBy(i => i.Kind, StringComparer.Ordinal).ThenBy(i => i.Name, StringComparer.Ordinal).ToArray(), warnings);
@@ -147,6 +150,13 @@ internal sealed class Retention(MedalSyncConfig config, LocalState state, Device
         if (Directory.Exists(trash))
             foreach (string folder in Directory.EnumerateDirectories(trash))
                 items.Add(new(LocalTrash, Path.GetRelativePath(state.Root, folder).Replace('\\', '/'), null, null, FolderBytes(folder)));
+    }
+
+    /// <summary>Media refresh keeps the replaced local version under <c>previous/</c> and interrupted writes as <c>partial-*</c>.</summary>
+    private static bool HoldsPreservedMedia(string folder)
+    {
+        try { return Directory.Exists(Path.Combine(folder, "previous")) || Directory.EnumerateFileSystemEntries(folder, "partial-*").Any(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; } // Unreadable: warn rather than stay quiet.
     }
 
     /// <summary>Keep aborted-start evidence unless its cache can be positively inspected as empty or absent.</summary>

@@ -501,6 +501,39 @@ public sealed class RetentionTests : IDisposable
         Assert.True(Directory.Exists(recent));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("previous")]
+    [InlineData("partial")]
+    public void Plan_WarnsWhenAMediaRefreshBackupHoldsAClipVersionKeptOnThisPc(string kept)
+    {
+        Commit(_me, Now.AddDays(-300));
+        string folder = Path.Combine(_state.BackupDirectory, "media-refresh-" + new string('c', 32));
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "review.json"), "{}");
+        if (kept == "previous")
+        {
+            Directory.CreateDirectory(Path.Combine(folder, "previous", "Game"));
+            File.WriteAllText(Path.Combine(folder, "previous", "Game", "clip.mp4"), "local version");
+        }
+        else if (kept == "partial") File.WriteAllText(Path.Combine(folder, "partial-" + new string('d', 32)), "interrupted write");
+        Directory.SetCreationTimeUtc(folder, Now.AddDays(-200).UtcDateTime);
+
+        var plan = Retention().Plan(Policy(keep: 0));
+        Assert.Contains(plan.Items, i => i.Kind == Platform.Retention.MediaRefresh);
+        string review = Platform.Retention.Render(plan);
+        if (kept == "")
+        {
+            Assert.Empty(plan.Warnings);
+            Assert.DoesNotContain("media refresh backup holds", review, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("only copy", Assert.Single(plan.Warnings), StringComparison.Ordinal);
+            Assert.Contains("Warning: A media refresh backup holds clip versions", review, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void Plan_WarnsWhenAPcLastPublishedWithAVersionThatDoesNotUnderstandPrunedHistory()
     {

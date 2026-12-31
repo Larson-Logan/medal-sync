@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 using MedalSync;
 using MedalSync.Config;
 using MedalSync.Launch;
@@ -14,10 +15,12 @@ internal static class ConfigurationWizardTests
         var state = new LocalState(root);
         bool succeed = false;
         var calls = new List<(string Remote, CloudProvider? Provider, string? Config)>();
+        string? signInRclone = null;
         try
         {
-            using var wizard = new WindowsConfigurationWizard(state, (_, _) => { }, () => new Guard(), signIn: (remote, provider, config, _) =>
+            using var wizard = new WindowsConfigurationWizard(state, (_, _) => { }, () => new Guard(), signIn: (rclone, remote, provider, config, _) =>
             {
+                signInRclone = rclone;
                 calls.Add((remote, provider, config));
                 return succeed ? new SignInResult(true, "Signed in: synthetic.", @"C:\Private\synthetic-rclone.conf")
                     : new SignInResult(false, "The sign-in did not pass the storage check: synthetic refusal. The credential file is unchanged.");
@@ -33,6 +36,7 @@ internal static class ConfigurationWizardTests
             Click(signIn);
             Until(() => !Field<bool>(wizard, "_busy"));
             check(calls.Single() == ("gdrive", CloudProvider.GoogleDrive, null), "Sign in uses the remote named in the storage field and the chosen provider");
+            check(signInRclone == Environment.ExpandEnvironmentVariables(fields["rclone"].Text.Trim()), "Sign in uses the rclone executable read from its field");
             check(Hint(wizard, "signIn").Text.Contains("unchanged", StringComparison.Ordinal) && fields["cloudConfig"].Text.Length == 0,
                 "A failed sign-in shows the check result and never fills the credential file");
             Click(Field<Button>(wizard, "_next"));
@@ -141,6 +145,75 @@ internal static class ConfigurationWizardTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
+    /// <summary>
+    /// Cancel and Escape (a modal close reports CloseReason.None) never close the wizard while work runs, and a
+    /// canceled Windows shutdown lets actions run again.
+    /// </summary>
+    private static void CancelAndShutdown(Action<bool, string> check)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "MedalSyncWizardCancel-" + Guid.NewGuid().ToString("N"));
+        var state = new LocalState(root);
+        int reserved = 0;
+        using var hold = new ManualResetEventSlim(true);
+        try
+        {
+            using var wizard = new WindowsConfigurationWizard(state, (_, _) => { }, () => new Guard(), openLink: _ => { },
+                reserveCloudJournal: (_, _, _) =>
+                {
+                    hold.Wait(TimeSpan.FromSeconds(10));
+                    Interlocked.Increment(ref reserved);
+                    return "drive-synthetic-journal";
+                });
+            wizard.Show();
+            var fields = Field<Dictionary<string, TextBox>>(wizard, "_fields");
+            Field<ComboBox>(wizard, "_mode").SelectedIndex = 2;
+            fields["remote"].Text = "gdrive:MedalSync";
+            fields["cloudConfig"].Text = @"C:\Private\rclone.conf";
+            var getId = Action(wizard, "cloudJournal")!;
+            var cancel = Field<Button>(wizard, "_cancel");
+            check(ReferenceEquals(wizard.CancelButton, cancel), "Cancel is the wizard's Escape button");
+
+            hold.Reset();
+            Click(getId);
+            check(Field<bool>(wizard, "_busy"), "The journal request is running");
+            check(Closing(wizard, CloseReason.None) && Closing(wizard, CloseReason.UserClosing),
+                "Cancel, Escape and the title bar cannot close the wizard while it works");
+            hold.Set();
+            Until(() => !Field<bool>(wizard, "_busy"));
+            check(!Closing(wizard, CloseReason.None) && !Closing(wizard, CloseReason.UserClosing),
+                "Cancel works again once the work ends");
+            check(reserved == 1 && fields["cloudJournal"].Text == "drive-synthetic-journal", "The work finished while closing was refused");
+
+            fields["cloudJournal"].Text = "";
+            _ = SendMessageW(wizard.Handle, 0x11, IntPtr.Zero, IntPtr.Zero);
+            Click(getId);
+            check(!Field<bool>(wizard, "_busy") && reserved == 1, "A Windows shutdown query stops new work");
+            _ = SendMessageW(wizard.Handle, 0x16, IntPtr.Zero, IntPtr.Zero);
+            check(!Field<bool>(wizard, "_ending"), "A canceled Windows shutdown ends the shutdown state");
+            Click(getId);
+            Until(() => !Field<bool>(wizard, "_busy"));
+            check(reserved == 2 && fields["cloudJournal"].Text == "drive-synthetic-journal", "Actions run again after a canceled Windows shutdown");
+            wizard.Close();
+            check(!Directory.Exists(root), "Refusing to close and a canceled shutdown write no Medal Sync state");
+        }
+        finally
+        {
+            hold.Set();
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>Raises FormClosing as a close with this reason would, and returns whether the wizard refused it.</summary>
+    private static bool Closing(Form form, CloseReason reason)
+    {
+        var closing = new FormClosingEventArgs(reason, false);
+        typeof(Form).GetMethod("OnFormClosing", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(form, [closing]);
+        return closing.Cancel;
+    }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
     private static IEnumerable<Control> Descendants(Control control) => control.Controls.OfType<Control>().SelectMany(Descendants).Prepend(control);
 
     /// <summary>GitHub's heading anchors: lower case, punctuation removed, spaces as hyphens.</summary>
@@ -163,6 +236,7 @@ internal static class ConfigurationWizardTests
     {
         SignIn(check);
         HelpAndJournal(check);
+        CancelAndShutdown(check);
         string root = Path.Combine(Path.GetTempPath(), "MedalSyncWizardTest-" + Guid.NewGuid().ToString("N"));
         var state = new LocalState(root);
         try

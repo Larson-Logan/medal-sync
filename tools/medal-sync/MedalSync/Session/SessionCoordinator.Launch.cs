@@ -196,6 +196,7 @@ internal sealed partial class SessionCoordinator
         OwnershipRecord journal;
         try { journal = store.ReadJournal(); }
         catch (StorageActionRequiredException ex) { return StorageActionLaunch(ex); }
+        catch (StorageBusyException ex) { return StorageBusyLaunch(ex); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return StorageOfflineLaunch(ex);
@@ -224,6 +225,7 @@ internal sealed partial class SessionCoordinator
                 return new LaunchOutcome(LaunchStatus.RecoveredPreviousSession, "This PC recovered and released its previous session.");
             try { journal = store.ReadJournal(); }
             catch (StorageActionRequiredException ex) { return StorageActionLaunch(ex); }
+            catch (StorageBusyException ex) { return StorageBusyLaunch(ex); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return StorageOfflineLaunch(ex); }
         }
         if (journal.State != OwnershipState.Clean)
@@ -311,6 +313,10 @@ internal sealed partial class SessionCoordinator
             : "Waiting for storage: the shared library's server cannot be reached right now. Nothing was changed; open Medal again once it is back.",
         StorageOffline: true, Wait: LaunchWait.ServerUnreachable);
 
+    /// <summary>The journal is busy (a writer holds it, or a cloud provider kept refusing a read). Nothing was changed.</summary>
+    private static LaunchOutcome StorageBusyLaunch(StorageBusyException cause) => new(LaunchStatus.Waiting,
+        $"Waiting for storage: {cause.Message} Nothing was changed.", StorageOffline: true, Wait: LaunchWait.ServerUnreachable);
+
     private static LaunchOutcome StorageActionLaunch(StorageActionRequiredException cause) => new(LaunchStatus.Blocked,
         $"Action needed before opening Medal: {cause.Message}");
 
@@ -381,6 +387,12 @@ internal sealed partial class SessionCoordinator
         catch (OwnershipConflictException ex)
         {
             // Another PC acquired between the Clean read and this update; a waiting PC keeps waiting.
+            return new LaunchOutcome(LaunchStatus.Waiting, ex.Message, Wait: LaunchWait.OwnedElsewhere);
+        }
+        catch (StorageBusyException ex)
+        {
+            // Another PC or a maintenance command such as retention holds the writer lock. Nothing was acquired, and a
+            // waiting PC keeps waiting instead of giving up just as the library may be about to come free.
             return new LaunchOutcome(LaunchStatus.Waiting, ex.Message, Wait: LaunchWait.OwnedElsewhere);
         }
         catch (StorageActionRequiredException ex) { return StorageActionLaunch(ex); }
@@ -501,7 +513,11 @@ internal sealed partial class SessionCoordinator
         var local = library.Read();
         string digest = local.Digest();
         if (digest == target.Manifest.SnapshotDigest || library.MatchesLocalProjection(target.Snapshot)) return;
+        // A PC whose Medal is a schema behind (or has only just migrated) holds the target without its newest columns.
+        if (MedalSchema.Lift(local, target.Snapshot, library.DroppedColumns()).Digest() == target.Manifest.SnapshotDigest) return;
         if (local.RowCount("contents") == 0 && local.RowCount("deleted_contents") == 0) return;
+        string? previousDigest = MedalSchema.PreviousSnapshotDigest(local);
+        if (previousDigest == target.Manifest.SnapshotDigest) return;
         bool pruned = false;
         GenerationRetention? retention = null;
         foreach (var (number, manifest) in store.Generations.Chain(target.Manifest.Generation).Skip(1))
@@ -513,20 +529,34 @@ internal sealed partial class SessionCoordinator
                     retention ??= store.Generations.ReadRetention();
                     if (retention?.Find(number) is { Committed: true, SnapshotDigest: { } proof })
                     {
-                        if (proof == digest) return;
+                        if (proof == digest || proof == previousDigest) return;
                         continue;
                     }
                 }
                 pruned = true;
                 continue;
             }
-            if (manifest.SnapshotDigest == digest) return;
+            if (manifest.SnapshotDigest == digest || manifest.SnapshotDigest == previousDigest) return;
+            // Generations this PC published while its Medal was a schema behind were lifted from its library.
+            if (MedalSchema.CanLift(local, manifest.SchemaVersion, manifest.SchemaFingerprint) && LiftsTo(local, number, manifest.SnapshotDigest)) return;
         }
         throw new UnsafeOperationException(
             "This PC's Medal library has changes that were never shared, usually because Medal was opened without medal-sync. "
             + (pruned ? "Older shared generations were removed by retention, so a library that matches one of them can no longer be recognized. " : "")
             + "Nothing was changed. Keep a copy with 'medal-sync snapshot export --out FILE', then run "
             + "'medal-sync launch --replace-local-library' to replace it with the shared library (a backup is kept until you remove it).");
+    }
+
+    private bool LiftsTo(LibrarySnapshot local, long generation, string digest)
+    {
+        try
+        {
+            return MedalSchema.Lift(local, store.Generations.Read(generation).Snapshot, library.DroppedColumns()).Digest() == digest;
+        }
+        catch (InvalidDataException)
+        {
+            return false; // An unreadable payload proves nothing; the manifest-only checks above still apply.
+        }
     }
 
     private void RequireCaptureFolder()

@@ -6,9 +6,12 @@ name: Publish to winget
 # Off until the WINGET_PACKAGE_IDENTIFIER variable is set. It also needs the
 # WINGET_TOKEN secret: a classic token with only the public_repo scope, from an
 # account with a fork of winget-pkgs. Komac cannot open winget-pkgs pull
-# requests with a fine-grained token. Komac can only update a package that
-# winget-pkgs already has, so until the first manifest is merged by hand (see
-# docs/releases.md#winget) each release is skipped with a warning.
+# requests with a fine-grained token. Until the first manifest is merged by
+# hand (see docs/releases.md#winget) each release is skipped with a warning.
+#
+# scripts/new-winget-manifest.py writes every manifest and Komac only submits
+# them. `komac update` would rebuild the installer entries from the setup EXE
+# and lose the separate per-user and all-users installs.
 #
 # The release workflow publishes with the medal-sync-release app token, so its
 # releases trigger this workflow. To resubmit a release, choose Run workflow.
@@ -51,14 +54,15 @@ jobs:
           export SETUP="medal-sync-$version-setup-win-x64.exe"
           # A manual run must name a published stable release that has the setup EXE.
           release="$(gh api "repos/$REPO/releases/tags/v$version" \
-            --jq '"\(.draft) \(.prerelease) \([.assets[].name] | index(env.SETUP) != null)"')"
-          if [ "$release" != 'false false true' ]; then
-            echo "::error::v$version is not a published stable release with $SETUP."
+            --jq '"\(.draft) \(.prerelease) \([.assets[].name] | (index(env.SETUP) != null) and (index(env.SETUP + ".sha256") != null)) \(.published_at[:10])"')"
+          if [ "${release% *}" != 'false false true' ]; then
+            echo "::error::v$version is not a published stable release with $SETUP and its .sha256 file."
             exit 1
           fi
           {
             echo "version=$version"
-            echo "url=https://github.com/$REPO/releases/download/v$version/$SETUP"
+            echo "date=${release##* }"
+            echo "sidecar=$SETUP.sha256"
           } >>"$GITHUB_OUTPUT"
       - name: Check that winget-pkgs has the package
         id: listed
@@ -79,6 +83,34 @@ jobs:
             echo "::error::Could not check winget-pkgs for $IDENTIFIER: $response"
             exit 1
           fi
+      - name: Refuse a duplicate pull request
+        if: steps.listed.outputs.listed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IDENTIFIER: ${{ vars.WINGET_PACKAGE_IDENTIFIER }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          open="$(gh pr list --repo microsoft/winget-pkgs --state open \
+            --search "$IDENTIFIER $VERSION in:title" --json url --jq '.[].url')"
+          if [ -n "$open" ]; then
+            echo "::error::$IDENTIFIER $VERSION already has an open pull request; update it instead: $open"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.listed.outputs.listed == 'true'
+        with:
+          persist-credentials: false
+      - name: Write the manifests
+        if: steps.listed.outputs.listed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_DATE: ${{ steps.release.outputs.date }}
+          SIDECAR: ${{ steps.release.outputs.sidecar }}
+        run: |
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "$SIDECAR" --dir "$RUNNER_TEMP"
+          python3 scripts/new-winget-manifest.py --version "$VERSION" --sidecar "$RUNNER_TEMP/$SIDECAR" \
+            --release-date "$RELEASE_DATE" --out "$RUNNER_TEMP/winget"
       - name: Install Komac
         if: steps.listed.outputs.listed == 'true'
         env:
@@ -96,12 +128,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
           IDENTIFIER: ${{ vars.WINGET_PACKAGE_IDENTIFIER }}
           VERSION: ${{ steps.release.outputs.version }}
-          URL: ${{ steps.release.outputs.url }}
         run: |
           if [ -z "$GITHUB_TOKEN" ]; then
             echo "::error::Set the WINGET_TOKEN secret; see the comment at the top of this workflow."
             exit 1
           fi
-          "$RUNNER_TEMP/komac" update "$IDENTIFIER" --version "$VERSION" --urls "$URL" \
-            --release-notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" --submit
+          "$RUNNER_TEMP/komac" submit "$RUNNER_TEMP/winget" --yes
           echo "Submitted $IDENTIFIER $VERSION to winget-pkgs." >>"$GITHUB_STEP_SUMMARY"

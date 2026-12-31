@@ -105,7 +105,8 @@ public sealed partial class SessionTests : IDisposable
 
         public MountHealth HealthResult { get; set; } = new(true, "ok");
 
-        public Queue<MountHealth> HealthResults { get; } = new();
+        /// <summary>Queued results for the next checks; a null entry makes that check throw a read error.</summary>
+        public Queue<MountHealth?> HealthResults { get; } = new();
 
         public Queue<DrainVerdict> Verdicts { get; } = new();
 
@@ -114,6 +115,11 @@ public sealed partial class SessionTests : IDisposable
         public bool EmptyStoppedCache { get; set; }
 
         public bool StoppedCacheHoldsNoUploads(string session) => !IsRunning && EmptyStoppedCache;
+
+        /// <summary>The stopped cache still holds a write made after uploads drained.</summary>
+        public bool UnsentAfterStop { get; set; }
+
+        public bool StoppedCacheMayHoldUploads(string session) => !IsRunning && UnsentAfterStop;
 
         public Action? OnStart { get; set; }
         public Action<string>? OnStarted { get; set; }
@@ -141,7 +147,9 @@ public sealed partial class SessionTests : IDisposable
             OnStarted?.Invoke(session);
         }
 
-        public MountHealth Health() => HealthResults.Count > 0 ? HealthResults.Dequeue() : HealthResult;
+        public MountHealth Health() => HealthResults.Count > 0
+            ? HealthResults.Dequeue() ?? throw new IOException("Synthetic marker read failure.")
+            : HealthResult;
 
         public DrainVerdict Drain()
         {

@@ -144,6 +144,128 @@ public sealed class MediaPrefetchTests : IDisposable
     }
 
     [Fact]
+    public void DirectRecordingPrefetchesIntoTheLocalRootAndPreservesUnrelatedFiles()
+    {
+        Clip("new", 10);
+        Publish();
+        var direct = _config with { Replication = _config.Replication! with { RecordDirectly = true } };
+        File.WriteAllText(direct.MountedCapture.Append(MedalSyncConfig.StorageMarker).Display, direct.LibraryId);
+        File.WriteAllText(direct.MountedCapture.Append("old.mp4").Display, "already here");
+        var prefetch = new MediaPrefetch(direct, _state, _store, _thisPc, () => { }, Rclone, _ => _volume);
+
+        Assert.Equal(1, prefetch.Run().Downloaded);
+        Assert.Equal("synthetic bytes of new", File.ReadAllText(direct.MountedCapture.Append("new.mp4").Display));
+        Assert.Equal("already here", File.ReadAllText(direct.MountedCapture.Append("old.mp4").Display));
+        Assert.False(Local("new"));
+        Assert.Empty(prefetch.Plan().Files);
+    }
+
+    [Fact]
+    public void PrefetchNeverDeletesUnownedStagingContentsEvenWithNothingToDownload()
+    {
+        var prefetch = Prefetch();
+        Directory.CreateDirectory(prefetch.Staging);
+        string other = Path.Combine(prefetch.Staging, "unrelated.mp4");
+        File.WriteAllText(other, "keep");
+        Assert.Equal(0, prefetch.Run().Downloaded);
+        Assert.Equal("keep", File.ReadAllText(other));
+        Clip("new", 10);
+        Publish();
+        Assert.Equal(1, prefetch.Run().Downloaded);
+        Assert.Equal("keep", File.ReadAllText(other));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void AChangedLibraryMarkerPreventsPlacement(bool primary, bool duringTransfer)
+    {
+        Clip("new", 10);
+        Publish();
+        string marker = (primary ? _config.ServerCapture : _config.MountedCapture).Append(MedalSyncConfig.StorageMarker).Display;
+        void Switch() => File.WriteAllText(marker, new string('e', 32));
+        if (duringTransfer) _onCommand = args => { if (args[0] == "check") Switch(); };
+        else Switch();
+        Assert.Throws<UnsafeOperationException>(() => Prefetch().Run());
+        Assert.False(Local("new"));
+        if (!duringTransfer) Assert.Empty(_commands);
+        _onCommand = null;
+        File.WriteAllText(marker, _config.LibraryId);
+        Assert.Equal(1, Prefetch().Run().Downloaded);
+    }
+
+    [Theory]
+    [InlineData("copy")]
+    [InlineData("check")]
+    public void FailedLaunchDownloadIsNeverAcceptedOnRetry(string failingStep)
+    {
+        Clip("new", 10);
+        Publish();
+        var snapshot = _store.Generations.Read(_store.ReadJournal().CommittedGeneration).Snapshot;
+        var replication = new StorageReplication(_config, _state, () => { }, args =>
+        {
+            Rclone(args);
+            if (args[0] != failingStep) return;
+            File.WriteAllText(Path.Combine(args[2], "new.mp4"), "unverified");
+            throw new IOException("interrupted transfer");
+        }, volumes: _ => Roomy);
+        Assert.Throws<IOException>(() => replication.Prepare(snapshot));
+        Assert.False(Local("new"));
+        Assert.True(Local("old"));
+
+        new StorageReplication(_config, _state, () => { }, Rclone, volumes: _ => Roomy).Prepare(snapshot);
+        Assert.Equal("synthetic bytes of new", File.ReadAllText(_config.MountedCapture.Append("new.mp4").Display));
+    }
+
+    [Fact]
+    public void ANewRunRecoversOnlyTheRecordedInterruptedDownload()
+    {
+        Clip("new", 10);
+        Publish();
+        using var previous = new MediaDownload(_config, _state, MediaPrefetch.StagingFolder);
+        string abandoned = previous.Begin();
+        File.WriteAllText(Path.Combine(abandoned, "new.mp4"), "partial");
+        string other = Path.Combine(Prefetch().Staging, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(other);
+        File.WriteAllText(Path.Combine(other, "kept.mp4"), "keep");
+
+        // Simulate an abrupt exit before the previous download's cleanup ran.
+        Assert.Equal(1, Prefetch().Run().Downloaded);
+        Assert.False(Directory.Exists(abandoned));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(other, "kept.mp4")));
+        Assert.Empty(Directory.GetFiles(_state.Root, "download-*.txt"));
+    }
+
+    [Fact]
+    public void MissingStagedFileCannotPassAnOtherwiseSuccessfulLaunchTransfer()
+    {
+        Clip("new", 10);
+        Publish();
+        var snapshot = _store.Generations.Read(_store.ReadJournal().CommittedGeneration).Snapshot;
+        var replication = new StorageReplication(_config, _state, () => { }, args =>
+        {
+            if (args[0] == "check") Assert.DoesNotContain("--one-way", args);
+        }, volumes: _ => Roomy);
+        Assert.Throws<IOException>(() => replication.Prepare(snapshot));
+        Assert.False(Local("new"));
+        Assert.True(Local("old"));
+    }
+
+    [Fact]
+    public void AFileCreatedWhileLaunchIsDownloadingIsNeverReplacedOrAccepted()
+    {
+        Clip("new", 10);
+        Publish();
+        var snapshot = _store.Generations.Read(_store.ReadJournal().CommittedGeneration).Snapshot;
+        string local = _config.MountedCapture.Append("new.mp4").Display;
+        _onCommand = args => { if (args[0] == "check") File.WriteAllText(local, "other copy"); };
+        var replication = new StorageReplication(_config, _state, () => { }, Rclone, volumes: _ => Roomy);
+        Assert.Throws<IOException>(() => replication.Prepare(snapshot));
+        Assert.Equal("other copy", File.ReadAllText(local));
+    }
+
+    [Fact]
     public void AnotherPcHoldingTheLibraryStillLetsThisPcPrefetchButOwningItDoesNot()
     {
         Clip("new", 10);
@@ -298,6 +420,16 @@ public sealed class MediaPrefetchTests : IDisposable
         new MediaPrefetch(limited, _state, _store, _thisPc, () => { }, Rclone, _ => _volume).Run();
 
         Assert.Equal([expected, expected], limits);
+    }
+
+    [Fact]
+    public void PrefetchNeedsAFullMinuteWithoutInputEvenAcrossTickRollover()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Assert.False(WindowsIdle.InputQuiet(100, 60_099));
+        Assert.True(WindowsIdle.InputQuiet(100, 60_100));
+        Assert.False(WindowsIdle.InputQuiet(uint.MaxValue - 499, 59_499));
+        Assert.True(WindowsIdle.InputQuiet(uint.MaxValue - 499, 59_500));
     }
 
     [Fact]

@@ -75,6 +75,29 @@ internal static class StartupEntries
         return File.Exists(own) ? own : null;
     }
 
+    /// <summary>
+    /// The program a Run value starts: the quoted path, or an unquoted path up to <c>.exe</c> (Ascent and Medal may
+    /// write their values unquoted, with arguments after it). Registry text is parsed, never executed. Null when it
+    /// names no fully qualified program.
+    /// </summary>
+    internal static string? CommandExecutable(string? command)
+    {
+        if (command is null) return null;
+        string text = command.Trim();
+        string? path;
+        if (text.StartsWith('"'))
+        {
+            int end = text.IndexOf('"', 1);
+            path = end > 1 ? text[1..end] : null;
+        }
+        else
+        {
+            int exe = text.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+            path = exe > 0 && (exe + 4 == text.Length || text[exe + 4] == ' ') ? text[..(exe + 4)] : null;
+        }
+        return path is not null && Path.IsPathFullyQualified(path) ? path : null;
+    }
+
     /// <summary>The launcher in our exact Run syntax, or null. Registry text is parsed, never executed.</summary>
     internal static string? RunTarget(string? command)
     {

@@ -300,7 +300,7 @@ configuration file. To create one without a terminal, choose the provider
 Medal Sync runs the storage check for that remote. Only a passing check saves
 the sign-in, into the **Provider credential file** you chose or, when that is
 empty, into a private file in Medal Sync's state folder, which then fills the
-field. Medal Sync never sees, shows or logs the token. A cancelled or failed
+field. Medal Sync never shows or logs the token. A cancelled or failed
 sign-in leaves the credential file unchanged, and the wizard refuses to save a
 configuration that uses a remote whose sign-in failed. Sign-in is unavailable
 while a session runs on this PC, because rclone's sign-in page needs its local

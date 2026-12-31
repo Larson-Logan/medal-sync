@@ -181,20 +181,33 @@ internal sealed class MedalProcess(MedalInstall install, string? launchLink = nu
         }
     }
 
-    private static bool IsMedal(Process process, string folder)
+    private static bool IsMedal(Process process, string folder) => IsMedal(process.ProcessName, () => process.MainModule?.FileName, folder);
+
+    /// <summary>
+    /// Whether a process is part of Medal: a Medal program name, and an executable in Medal's install
+    /// folder. A Medal-named process whose path cannot be read (for example one that exited during the
+    /// scan) is assumed to be Medal. Medal Sync's own programs (<c>medal-sync</c>, <c>medal-sync-launch</c>
+    /// and setup) share the "Medal" prefix but never are; without this exclusion one that exited during a
+    /// scan stopped a finish with "Medal reopened during replication" while Medal was not running.
+    /// </summary>
+    internal static bool IsMedal(string processName, Func<string?> executablePath, string folder)
     {
-        if (!Names.Any(n => process.ProcessName.StartsWith(n, StringComparison.OrdinalIgnoreCase))) return false;
+        if (processName.StartsWith(MedalSyncPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!Names.Any(n => processName.StartsWith(n, StringComparison.OrdinalIgnoreCase))) return false;
         try
         {
-            string? path = process.MainModule?.FileName;
-            return path is null ? IsMedalNamed(process) : path.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
+            string? path = executablePath();
+            return path is null ? IsMedalNamed(processName) : path.StartsWith(folder, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             // An unreadable Medal-named process might be Medal; assume it is.
-            return IsMedalNamed(process);
+            return IsMedalNamed(processName);
         }
     }
+
+    /// <summary>Process names of Medal Sync's own programs. Medal ships no program with this prefix.</summary>
+    private const string MedalSyncPrefix = "medal-sync";
 
     /// <summary>Opens and keeps the process handle. Without one, the next poll lists every process again.</summary>
     private static bool Hold(Process process)
@@ -219,7 +232,7 @@ internal sealed class MedalProcess(MedalInstall install, string? launchLink = nu
         }
     }
 
-    private static bool IsMedalNamed(Process process) => process.ProcessName.StartsWith("Medal", StringComparison.OrdinalIgnoreCase);
+    private static bool IsMedalNamed(string processName) => processName.StartsWith("Medal", StringComparison.OrdinalIgnoreCase);
 
     public void Launch() => Open(launchLink);
 

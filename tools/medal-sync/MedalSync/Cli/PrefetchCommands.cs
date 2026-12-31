@@ -34,8 +34,8 @@ internal static class PrefetchCommands
         void Guard()
         {
             operation.Guard();
-            // The same rules as idle sync: no input for a minute and a quiet CPU. Prefetch is never worth interrupting anyone.
-            if (apply && !idle.IsIdle()) throw new OperationCanceledException("Prefetch paused: this PC is in use.");
+            if (apply && (!WindowsIdle.NoRecentInput() || !idle.IsIdle()))
+                throw new OperationCanceledException("Prefetch paused: this PC is in use.");
         }
         try
         {

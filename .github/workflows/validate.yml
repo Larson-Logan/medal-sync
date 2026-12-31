@@ -4,23 +4,27 @@ name: Medal Sync validation
 # always billed. Jobs run in parallel to keep wall time short.
 #
 # Work lands on dev first, and validate must pass for the suites a pull request
-# can affect. Pushes to dev do not run this workflow on its own: the beta
+# can affect. Pushes to dev do not run this workflow on its own: the release
 # workflow calls it for every dev commit, with every suite and no caches, before
 # it publishes that commit as a beta, so each commit is validated once. Only dev
 # merges into main, and a promotion's merge result is exactly the dev commit's
 # tree, so a promotion reuses that commit's passing beta validation, or runs
 # every suite itself. The release workflow runs every suite again, without
-# caches, before it publishes.
+# caches, before it publishes the stable release.
 on:
   pull_request:
   workflow_dispatch:
-  # Main calls this workflow from release.yml so publishing waits for all suites.
+  # release.yml calls this workflow for main and dev so publishing waits for all suites.
   workflow_call:
     inputs:
       release:
         description: Build release assets without caches and retain the tested packages
         type: boolean
         default: false
+      prefix:
+        description: MAJOR.MINOR.PATCH that the release workflow planned, or empty for VersionPrefix
+        type: string
+        default: ''
       revision:
         description: Hotfix counter, such as 00 or 01
         type: string
@@ -33,7 +37,7 @@ permissions:
   contents: read
 concurrency:
   # A newer run replaces a running one for the same pull request. Calls from
-  # the release and beta workflows use their own group, so they never contend
+  # the release workflow use their own group, so they never contend
   # with standalone validation or with the caller's concurrency group.
   group: >-
     validate-${{ github.workflow }}-${{ (inputs.release && github.run_id)
@@ -44,6 +48,7 @@ env:
   DOTNET_NOLOGO: 'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
   NUGET_XMLDOC_MODE: skip
+  MedalVersionPrefix: ${{ inputs.prefix || '' }}
   MedalReleaseRevision: ${{ inputs.revision || '00' }}
   MedalPrerelease: ${{ inputs.prerelease || '' }}
 jobs:
@@ -117,8 +122,8 @@ jobs:
         # inventory check above proved it is current. Pull requests into dev
         # run only those suites; other events run all. A promotion into main
         # (already proven to come from dev) whose merge result is exactly the
-        # dev commit's tree reuses the validation that the beta workflow ran
-        # for that commit, waiting while it is still going. Any other outcome
+        # dev commit's tree reuses the validation that the release workflow
+        # ran for that commit's beta, waiting while it is still going. Any other outcome
         # runs every suite here.
         run: |
           run_all() { printf '%s\n' unit=true desktop=true storage=true >>"$GITHUB_OUTPUT"; }
@@ -137,10 +142,11 @@ jobs:
             run_all
             exit 0
           fi
-          # The beta workflow's push run for this commit calls this workflow with
-          # every suite before it publishes. Its aggregate validate job is the
-          # result to reuse; a failed publish after it does not matter here.
-          runs="repos/$REPO/actions/workflows/beta.yml/runs?branch=dev&event=push&head_sha=$dev"
+          # The release workflow's push run for this dev commit calls this
+          # workflow with every suite before it publishes the beta. Its aggregate
+          # validate job is the result to reuse; a failed publish after it does
+          # not matter here.
+          runs="repos/$REPO/actions/workflows/release.yml/runs?branch=dev&event=push&head_sha=$dev"
           url='' conclusion=none
           for _ in $(seq 100); do
             # On an API error gh prints the error body, so discard it and run every suite.
@@ -148,7 +154,7 @@ jobs:
             read -r id status url <<<"$run"
             [ "$id" = none ] && break
             job="$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
-              --jq '[.jobs[] | select(.name == "Validate beta / validate")][0] // {} | "\(.status // "none") \(.conclusion // "none")"')" || job='none none'
+              --jq '[.jobs[] | select(.name == "Validate / validate")][0] // {} | "\(.status // "none") \(.conclusion // "none")"')" || job='none none'
             read -r job_status conclusion <<<"$job"
             if [ "$job_status" = completed ] || [ "$status" = completed ]; then break; fi
             echo "Waiting for the beta validation of $dev ($status): $url"

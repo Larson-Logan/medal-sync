@@ -28,7 +28,7 @@ internal static class ReplicationCommands
             if (!apply) { output.WriteLine("Preview only. Run again with --apply to copy and verify; ownership stays Ready."); return 0; }
             telemetry = new ReplicaRetryStatus(state, config.LibraryId, plan.Generation);
             telemetry.Start();
-            var result = retry.Apply(plan, target);
+            var result = retry.Apply(plan);
             string message = result.Deferred.Count == 0 ? "Cloud retry finished; selected pending copies are verified."
                 : $"Cloud retry finished; {string.Join(", ", result.Deferred)} remain pending. Check storage and retry.";
             message += result.Summary;
