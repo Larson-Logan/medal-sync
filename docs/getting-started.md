@@ -95,8 +95,8 @@ Follow [installation and updates](updates.md). The setup EXE is not
 code-signed, so Windows may warn about an unknown publisher; check the
 download's SHA-256 first, then choose **More info**, then **Run anyway** (see
 [if Windows warns about the download](updates.md#if-windows-warns-about-the-download)).
-Once it is available, you can [install with winget](updates.md#install-with-winget)
-instead. The setup EXE offers per-user
+You can run `winget install LarsonLogan.MedalSync` instead; see
+[install with winget](updates.md#install-with-winget). The setup EXE offers per-user
 and all-users installation and creates Start menu shortcuts. All-users setup
 defaults to `C:\Program Files\Medal Sync`; per-user setup uses your local
 programs folder. Use the location selected in the installer for CLI commands,

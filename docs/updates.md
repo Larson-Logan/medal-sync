@@ -31,9 +31,8 @@ PowerShell nor a separate .NET installation. Follow
 
 ### Install with winget
 
-Medal Sync is being submitted to the Windows Package Manager. Once the
-`LarsonLogan.MedalSync` package is available, you can install it from a
-terminal instead of downloading the setup EXE:
+Medal Sync is in the Windows Package Manager as `LarsonLogan.MedalSync`. You
+can install it from a terminal instead of downloading the setup EXE:
 
 ```powershell
 winget install LarsonLogan.MedalSync                   # just you; winget installs WinFsp first
