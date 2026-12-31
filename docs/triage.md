@@ -164,10 +164,19 @@ labels describe the final change. Do not automatically merge dependency PRs.
 ## Dependency updates and releases
 
 [Dependabot](../.github/dependabot.yml) proposes monthly updates for GitHub
-Actions and all four .NET projects. Minor and patch updates are grouped per
+Actions and all five .NET projects. Minor and patch updates are grouped per
 ecosystem; major upgrades remain separate for compatibility review. Groups
 apply to version updates; this configuration does not group security updates.
 Validate the resulting manifests and lock files together.
+
+Dependabot runs on Linux, so it can add a `linux-x64` section to a lock file,
+and it does not refresh the projects that reference the one it updated. Locked
+restore then fails with `NU1004`. On Windows, merge `dev` into the pull
+request's branch, refresh every lock file and push:
+
+```powershell
+git ls-files '*.csproj' | ForEach-Object { dotnet restore $_ --force-evaluate }
+```
 
 [Release-note categories](../.github/release.yml) use the type labels to group
 fixes, features, documentation and dependencies, with a catch-all for other
