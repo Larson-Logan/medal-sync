@@ -196,6 +196,7 @@ internal sealed partial class SessionCoordinator
         OwnershipRecord journal;
         try { journal = store.ReadJournal(); }
         catch (StorageActionRequiredException ex) { return StorageActionLaunch(ex); }
+        catch (StorageBusyException ex) { return StorageBusyLaunch(ex); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return StorageOfflineLaunch(ex);
@@ -224,6 +225,7 @@ internal sealed partial class SessionCoordinator
                 return new LaunchOutcome(LaunchStatus.RecoveredPreviousSession, "This PC recovered and released its previous session.");
             try { journal = store.ReadJournal(); }
             catch (StorageActionRequiredException ex) { return StorageActionLaunch(ex); }
+            catch (StorageBusyException ex) { return StorageBusyLaunch(ex); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return StorageOfflineLaunch(ex); }
         }
         if (journal.State != OwnershipState.Clean)
@@ -311,6 +313,10 @@ internal sealed partial class SessionCoordinator
             : "Waiting for storage: the shared library's server cannot be reached right now. Nothing was changed; open Medal again once it is back.",
         StorageOffline: true, Wait: LaunchWait.ServerUnreachable);
 
+    /// <summary>The journal is busy (a writer holds it, or a cloud provider kept refusing a read). Nothing was changed.</summary>
+    private static LaunchOutcome StorageBusyLaunch(StorageBusyException cause) => new(LaunchStatus.Waiting,
+        $"Waiting for storage: {cause.Message} Nothing was changed.", StorageOffline: true, Wait: LaunchWait.ServerUnreachable);
+
     private static LaunchOutcome StorageActionLaunch(StorageActionRequiredException cause) => new(LaunchStatus.Blocked,
         $"Action needed before opening Medal: {cause.Message}");
 
@@ -381,6 +387,12 @@ internal sealed partial class SessionCoordinator
         catch (OwnershipConflictException ex)
         {
             // Another PC acquired between the Clean read and this update; a waiting PC keeps waiting.
+            return new LaunchOutcome(LaunchStatus.Waiting, ex.Message, Wait: LaunchWait.OwnedElsewhere);
+        }
+        catch (StorageBusyException ex)
+        {
+            // Another PC or a maintenance command such as retention holds the writer lock. Nothing was acquired, and a
+            // waiting PC keeps waiting instead of giving up just as the library may be about to come free.
             return new LaunchOutcome(LaunchStatus.Waiting, ex.Message, Wait: LaunchWait.OwnedElsewhere);
         }
         catch (StorageActionRequiredException ex) { return StorageActionLaunch(ex); }

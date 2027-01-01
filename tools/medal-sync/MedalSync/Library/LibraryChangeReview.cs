@@ -18,7 +18,7 @@ internal sealed record LibraryChangeReview(string SessionId, long Generation, Li
             string? title = null;
             if (row[metadata] is JsonbCell json)
             {
-                using var document = JsonDocument.Parse(json.Json);
+                using var document = JsonDocument.Parse(json.Json, JsonbCell.ReadOptions);
                 if (document.RootElement.ValueKind == JsonValueKind.Object
                     && document.RootElement.TryGetProperty("title", out var value) && value.ValueKind == JsonValueKind.String)
                     title = value.GetString();

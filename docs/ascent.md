@@ -39,8 +39,11 @@ Files and folders whose name starts with a dot (such as Ascent's `.importing` st
    medal-sync ascent init --local-root D:\Ascent --remote \\server\Data\Media\Videos\Ascent --replaces-medal
    ```
 
-   Add `--apply` to save it. `--replaces-medal` stops Medal opening when you sign in to Windows; the status app still
-   starts and keeps the files moving. Leave it out if you still use Medal on that PC.
+   Add `--apply` to save it. With `--replaces-medal`, signing in to Windows opens Ascent through Medal Sync instead
+   of Medal, and the status app starts and keeps the files moving. Ascent starts with its own settings, so turn on its
+   open-minimized setting to keep it in the tray. If Ascent's own startup entry is on in Settings > Apps >
+   Startup, Windows starts it and Medal Sync leaves it alone. Medal Sync's startup entry (**Start Medal at sign-in**
+   in the status app) must stay on. Leave `--replaces-medal` out if you still use Medal on that PC.
 4. Run `medal-sync ascent sync` to preview the first copy, then `medal-sync ascent sync --apply`.
 5. On each other PC, run the same `ascent init` with that PC's recordings folder. It joins the library the server
    folder belongs to.

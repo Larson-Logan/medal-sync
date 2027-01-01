@@ -153,6 +153,11 @@ internal sealed partial class SessionCoordinator
         {
             return new FinishOutcome(FinishStatus.Blocked, "The clip drive did not stop; it may still be in use.", journal.CommittedGeneration);
         }
+        // Uploads drained before the long verification above, but the drive stayed writable. A file written to it
+        // since (dragged into the clip folder, or saved by another program) is still only in this session's cache,
+        // and publishing would delete that cache. The next finish restarts the drive and uploads it first.
+        if (mount.StoppedCacheMayHoldUploads(session))
+            return new FinishOutcome(FinishStatus.Pending, UnsentAfterDrain, journal.CommittedGeneration);
         // Once more after the drive stopped: the snapshot above must still be
         // the library Medal left behind when it is published.
         if (Reopened(session) is { } late) return late;
@@ -349,6 +354,9 @@ internal sealed partial class SessionCoordinator
             Pause(options.PollInterval);
         }
     }
+
+    internal const string UnsentAfterDrain =
+        "Files were written to the clip drive while the switch was being verified. They upload before switching; ownership and cache are retained.";
 
     internal const string StoppedDriveAtShutdown =
         "Windows stopped the clip drive before its last uploads finished, and the drive cannot restart while Windows shuts down. "

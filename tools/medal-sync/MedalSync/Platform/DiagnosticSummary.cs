@@ -58,13 +58,26 @@ internal sealed record DiagnosticFacts
 /// A small, versioned report for support, built only from allowlisted fields. Identifiers become per-export
 /// tokens (<c>library-1</c>, <c>pc-2</c>, <c>target-1</c>); paths, remotes, file names, library rows, configuration
 /// files, credentials and log or error text are never included. As a final guard every string value is scrubbed
-/// of every private value the facts know about.
+/// of every private value the facts know about, except the fields that hold only the report's own words.
 /// </summary>
 internal static partial class DiagnosticSummary
 {
     public const int CurrentFormat = 1;
     public const string Kind = "medal-sync-diagnostic-summary";
     private const string Redacted = "[redacted]";
+
+    /// <summary>
+    /// Fields whose values the report spells only in its own words (constants, enum names, tokens, coarse sizes and
+    /// ages, error kinds, recognized check results and refusals), never with text taken from the facts. A private value
+    /// that happens to spell one of those words, such as a cloud target named "cloud" or "medal", must not redact them.
+    /// Every other string value, including any field added later, is still scrubbed.
+    /// </summary>
+    private static readonly HashSet<string> OwnWords = new(StringComparer.Ordinal)
+    {
+        "kind", "generatedAt", "note", "refusals", "status", "installation", "rclone", "winFsp", "library", "storageMode",
+        "primary", "target", "conflictPolicy", "cacheFree", "cacheTotal", "state", "owner", "thisPc", "updatedAgo", "phase",
+        "pendingCloudCopies", "lastVerifiedAgo", "result", "reason", "finishedAgo",
+    };
 
     public static string Build(DiagnosticFacts facts)
     {
@@ -291,6 +304,7 @@ internal static partial class DiagnosticSummary
             case JsonObject obj:
                 foreach (var (key, child) in obj.ToArray())
                 {
+                    if (OwnWords.Contains(key)) continue;
                     if (child is JsonValue value && value.TryGetValue(out string? text)) obj[key] = Clean(text, secrets);
                     else Scrub(child, secrets);
                 }

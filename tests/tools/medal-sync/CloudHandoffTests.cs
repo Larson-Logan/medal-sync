@@ -320,10 +320,43 @@ public sealed class CloudHandoffTests : IDisposable
         Assert.Equal(active.Journal, api.Read().Value.Journal);
     }
 
+    /// <summary>The body Dropbox's files/upload returns for a stale revision: UploadWriteFailed is serialized inline under "path".</summary>
+    private const string DropboxUploadConflict = """
+        {"error_summary":"path/conflict/file/..","error":{".tag":"path","reason":{".tag":"conflict","conflict":{".tag":"file"}},"upload_session_id":"synthetic-session"}}
+        """;
+
+    [Theory]
+    [InlineData(DropboxUploadConflict)]
+    [InlineData("""{"error_summary":"path/conflict/file/.."}""")]
+    [InlineData("""{"error":{".tag":"path","path":{".tag":"conflict"}}}""")]
+    public void DropboxStaleRevisionReplaceReturnsFalseAndKeepsTheNewerJournal(string conflict)
+    {
+        using var service = new JournalFilesService("dropbox") { UploadConflict = conflict };
+        using var client = new HttpClient(service, disposeHandler: false);
+        var files = new DropboxJournalFiles(() => "synthetic-token", client: client);
+        var stale = files.Read("id:journal")!;
+        Assert.True(files.Replace("id:journal", stale.Version, "newer"u8.ToArray()));
+        Assert.False(files.Replace("id:journal", stale.Version, "stale"u8.ToArray()));
+        Assert.Equal("newer"u8.ToArray(), files.Read("id:journal")!.Bytes);
+    }
+
+    [Fact]
+    public void DropboxUploadErrorsOtherThanAConflictStillNeedAction()
+    {
+        using var service = new JournalFilesService("dropbox")
+            { UploadConflict = """{"error_summary":"path/insufficient_space/..","error":{".tag":"path","reason":{".tag":"insufficient_space"},"upload_session_id":"synthetic-session"}}""" };
+        using var client = new HttpClient(service, disposeHandler: false);
+        var files = new DropboxJournalFiles(() => "synthetic-token", client: client);
+        var current = files.Read("id:journal")!;
+        Assert.True(files.Replace("id:journal", current.Version, "newer"u8.ToArray()));
+        Assert.Throws<StorageActionRequiredException>(() => files.Replace("id:journal", current.Version, "stale"u8.ToArray()));
+    }
+
     private sealed class JournalFilesService(string provider) : HttpMessageHandler
     {
         private readonly Dictionary<string, (int Version, byte[] Bytes)> files = new(StringComparer.Ordinal)
             { [provider == "onedrive" ? "drive#journal" : "id:journal"] = (1, FileCloudJournal.ReservedBytes) };
+        public string UploadConflict { get; init; } = DropboxUploadConflict;
         public bool IgnoreConditions { get; set; }
         public bool DisconnectAfterJournalWrite { get; set; }
 
@@ -356,7 +389,7 @@ public sealed class CloudHandoffTests : IDisposable
                 var mode = args.RootElement.GetProperty("mode");
                 Assert.Equal("update", mode.GetProperty(".tag").GetString());
                 if (!IgnoreConditions && mode.GetProperty("update").GetString() != Revision(file.Version))
-                    return Reply(HttpStatusCode.Conflict, """{"error":{".tag":"path","path":{".tag":"conflict"}}}""");
+                    return Reply(HttpStatusCode.Conflict, UploadConflict);
                 await Store(id, file.Version);
                 return Reply(HttpStatusCode.OK, Metadata(file.Version + 1));
             }
@@ -587,6 +620,25 @@ public sealed class CloudHandoffTests : IDisposable
         store.Update(j => Ownership.CompletePublish(j, First, session, number, Now), TimeSpan.Zero);
     }
 
+    // Finish asks this while handling another failure, so a refused answer must not escape as an exception.
+    [Fact]
+    public void ReachabilityCountsARefusedDriveAnswerAsReachableAndAFailedRequestAsAnOutage()
+    {
+        using var drive = new Drive();
+        var store = Seed(drive, Config("first"), Snapshot("seed"));
+        Assert.True(store.IsReachable());
+
+        drive.Failure = HttpStatusCode.NotFound;
+        Assert.True(store.IsReachable());
+
+        drive.Failure = HttpStatusCode.InternalServerError;
+        Assert.False(store.IsReachable());
+
+        drive.Failure = null;
+        drive.Offline = true;
+        Assert.False(store.IsReachable());
+    }
+
     [Fact]
     public void IdleCheckpointRefreshReservesCloudAttemptsWithoutChangingTheActiveJournal()
     {
@@ -603,6 +655,35 @@ public sealed class CloudHandoffTests : IDisposable
         Assert.Equal(11, store.Generations.Next(0));
         Assert.Equal(active, store.ReadJournal());
         Assert.False(store.Generations.Exists(10));
+    }
+
+    // The history is listed before the head is read, so a head committed during the listing must not look like missing history.
+    [Fact]
+    public void DownloadListsTheHistoryAgainWhenAHeadIsCommittedDuringTheListing()
+    {
+        using var drive = new Drive();
+        var first = Seed(drive, Config("first"), Snapshot("seed", "one"));
+        Action? duringListing = null;
+        string Racing(IReadOnlyList<string> args)
+        {
+            string result = Run(args);
+            if (args[0] == "lsjson" && args.Contains("--recursive"))
+            {
+                var publish = duringListing;
+                duringListing = null;
+                publish?.Invoke();
+            }
+            return result;
+        }
+        // A PC joining with an empty cache lists the history, then generation 1 is committed before it reads the head.
+        duringListing = () => Publish(first, 1);
+        var config = Config("second");
+        var second = CoordinationStore.OpenCloud(config, new(config, Api(drive), Racing));
+
+        Assert.Null(duringListing);
+        Assert.Equal(1, second.ReadJournal().CommittedGeneration);
+        Assert.True(second.Generations.Exists(1));
+        Assert.Equal(first.Generations.Read(1).Snapshot.Digest(), second.Generations.Read(1).Snapshot.Digest());
     }
 
     [Fact]

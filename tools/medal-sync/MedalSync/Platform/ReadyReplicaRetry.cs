@@ -54,7 +54,8 @@ internal sealed class ReadyReplicaRetry(MedalSyncConfig config, LocalState state
                 new ReplicationVerification(config, state, source, ReplicationPlan.Destination(target, config.LibraryId),
                     snapshot.Digest(), [], DateTimeOffset.UtcNow).Invalidate();
                 var original = originalPending.First(t => t.Name.Equals(target.Name, StringComparison.OrdinalIgnoreCase));
-                pending[target.Name] = original with { LastAttempt = DateTimeOffset.UtcNow };
+                var now = DateTimeOffset.UtcNow;
+                pending[target.Name] = original with { LastAttempt = now < original.Since ? original.Since : now };
             }
             if (pending.Count > 0)
                 AtomicFile.Replace(Path.Combine(state.Root, "replication", "pending.json"), Json.Serialize(new PendingReplicas(1, config.LibraryId, pending.Values.ToArray())));

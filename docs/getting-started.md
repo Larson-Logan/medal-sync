@@ -95,8 +95,8 @@ Follow [installation and updates](updates.md). The setup EXE is not
 code-signed, so Windows may warn about an unknown publisher; check the
 download's SHA-256 first, then choose **More info**, then **Run anyway** (see
 [if Windows warns about the download](updates.md#if-windows-warns-about-the-download)).
-Once it is available, you can [install with winget](updates.md#install-with-winget)
-instead. The setup EXE offers per-user
+You can run `winget install LarsonLogan.MedalSync` instead; see
+[install with winget](updates.md#install-with-winget). The setup EXE offers per-user
 and all-users installation and creates Start menu shortcuts. All-users setup
 defaults to `C:\Program Files\Medal Sync`; per-user setup uses your local
 programs folder. Use the location selected in the installer for CLI commands,
@@ -300,7 +300,7 @@ configuration file. To create one without a terminal, choose the provider
 Medal Sync runs the storage check for that remote. Only a passing check saves
 the sign-in, into the **Provider credential file** you chose or, when that is
 empty, into a private file in Medal Sync's state folder, which then fills the
-field. Medal Sync never sees, shows or logs the token. A cancelled or failed
+field. Medal Sync never shows or logs the token. A cancelled or failed
 sign-in leaves the credential file unchanged, and the wizard refuses to save a
 configuration that uses a remote whose sign-in failed. Sign-in is unavailable
 while a session runs on this PC, because rclone's sign-in page needs its local

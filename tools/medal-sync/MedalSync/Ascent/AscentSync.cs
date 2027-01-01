@@ -82,6 +82,8 @@ internal sealed class AscentSync
         if (!File.Exists(_manifestPath)) return new(AscentManifest.CurrentFormat, _config.LibraryId, null, new Dictionary<string, long>());
         var manifest = Json.ReadFile<AscentManifest>(_manifestPath, "Ascent sync state");
         if (manifest.Format != AscentManifest.CurrentFormat) throw new InvalidDataException($"Ascent sync state format {manifest.Format} is not supported.");
+        // Unlike a missing file, a state file without its file list cannot mean "nothing recorded": a removal would go unrecognized.
+        if (manifest.Files is null) throw new InvalidDataException($"The Ascent sync state at '{_manifestPath}' has no file list.");
         if (manifest.LibraryId != _config.LibraryId)
             throw new UnsafeOperationException($"The Ascent sync state at '{_manifestPath}' is for library {manifest.LibraryId}, not {_config.LibraryId}. Keep it as evidence and investigate before syncing.");
         return manifest with { Files = new Dictionary<string, long>(manifest.Files, StringComparer.OrdinalIgnoreCase) };

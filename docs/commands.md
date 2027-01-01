@@ -210,7 +210,7 @@ For PCs that record with Ascent instead of Medal. See [Ascent mode](ascent.md).
 
 | Command | What it does |
 | --- | --- |
-| `ascent init --local-root DIR --remote PATH [--replaces-medal] [--apply]` | Sets up Ascent mode on this PC, creating a new library in the server folder or joining the one it holds. `--replaces-medal` stops Medal opening at sign-in. |
+| `ascent init --local-root DIR --remote PATH [--replaces-medal] [--apply]` | Sets up Ascent mode on this PC, creating a new library in the server folder or joining the one it holds. `--replaces-medal` opens Ascent instead of Medal at sign-in. |
 | `ascent status` | Shows what a sync would copy and what waits for review. |
 | `ascent sync [--apply] [--when-quiet]` | Copies new clip files both ways, verified. Never deletes or overwrites. |
 | `ascent removals --out FILE` / `--in FILE --apply [--restore]` | Reviews and applies removals: remaining copies go to `.medal-sync-trash`, or are copied back. |

@@ -114,6 +114,18 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void Snapshot_FileListingATableTwiceIsInvalidData()
+    {
+        var snapshot = Synthetic(["a"]);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(snapshot.ToCanonicalJson())!;
+        var tables = json["tables"]!.AsArray();
+        tables.Add(tables[0]!.DeepClone());
+
+        var error = Assert.Throws<InvalidDataException>(() => LibrarySnapshot.FromCanonicalJson(System.Text.Encoding.UTF8.GetBytes(json.ToJsonString())));
+        Assert.Contains("'contents' table twice", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Snapshot_IsUnaffectedByLaterEditsToItsSourceRows()
     {
         var row = new Cell?[] { new TextCell("a"), IntegerCell.Of(1), null };
@@ -353,6 +365,22 @@ public sealed class LibraryTests : IDisposable
     }
 
     [Fact]
+    public void Restore_RefusesWhenAnEntryIsWrittenAfterTheBackupWithoutAnExpectedDigest()
+    {
+        // Session restore and enrollment pass no expected digest; Medal may still write while the backup runs.
+        var snapshot = LibraryDatabase.ReadSnapshot(SourceWithClips(), MedalFixture.AccountId);
+        string destination = _fixture.CreateLibrary("second-pc");
+        MedalFixture.AddContent(destination, "local");
+
+        Assert.Throws<UnsafeOperationException>(() => LibraryRestorer.Restore(destination, snapshot, Options(), Now,
+            afterBackup: _ => MedalFixture.AddContent(destination, "written-during-backup")));
+
+        var after = LibraryDatabase.ReadSnapshot(destination, MedalFixture.AccountId);
+        Assert.Contains(after.Table("contents").Rows, r => r.Any(c => c is TextCell { Value: "written-during-backup" }));
+        Assert.Contains(after.Table("contents").Rows, r => r.Any(c => c is TextCell { Value: "local" }));
+    }
+
+    [Fact]
     public void Restore_AKeptBackupOutlivesLaterOrdinaryRestores()
     {
         // This PC has an entry that was never shared; a shared snapshot replaces it with KeepBackup.
@@ -397,6 +425,27 @@ public sealed class LibraryTests : IDisposable
         Assert.Equal(2, removed.Count);
         Assert.Equal(2, DatabaseBackup.List(backups, MedalFixture.AccountId).Count);
         Assert.True(File.Exists(Path.Combine(backups, "medal-library-12345-not-a-stamp.db")));
+    }
+
+    [Fact]
+    public void Create_RemovesTheCopyWhenTheBackupFails()
+    {
+        string library = _fixture.CreateLibrary("first-pc");
+        string backups = _fixture.PathFor("backups");
+        string good;
+        using (var connection = LibraryDatabase.OpenReadOnly(library))
+        {
+            good = DatabaseBackup.Create(connection, backups, MedalFixture.AccountId, Now);
+        }
+        using var closed = LibraryDatabase.OpenReadOnly(library);
+        closed.Close();
+
+        // The failed copy would sort newest; it must not be offered for recovery or counted by Prune.
+        Assert.Throws<InvalidOperationException>(() =>
+            DatabaseBackup.Create(closed, backups, MedalFixture.AccountId, Now.AddMinutes(1)));
+
+        Assert.Equal(good, Assert.Single(DatabaseBackup.List(backups, MedalFixture.AccountId)));
+        Assert.Equal(good, Assert.Single(Directory.GetFiles(backups)));
     }
 
     [Fact]

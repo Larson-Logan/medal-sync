@@ -226,9 +226,10 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
         {
             var pending = Json.ReadFile<PendingReplicas>(path, "pending replicas");
             if (pending.Format != 1 || pending.LibraryId != libraryId || pending.Targets is null
-                || pending.Targets.Any(t => t is null || string.IsNullOrWhiteSpace(t.Name) || t.LastAttempt < t.Since)
+                || pending.Targets.Any(t => t is null || string.IsNullOrWhiteSpace(t.Name))
                 || pending.Targets.Select(t => t.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != pending.Targets.Count) return [];
-            return pending.Targets;
+            // An attempt recorded before Since (a clock set back, or an earlier version) still leaves the copy pending.
+            return pending.Targets.Select(t => t.LastAttempt < t.Since ? t with { LastAttempt = t.Since } : t).ToArray();
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return []; }
     }
@@ -246,8 +247,13 @@ internal sealed class StorageReplication(MedalSyncConfig config, LocalState stat
     private void RecordPending(IReadOnlyList<string> deferred, DateTimeOffset now, string? attempted)
     {
         var previous = Pending(state, config.LibraryId).ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
-        var targets = deferred.Select(name => new PendingReplica(name, previous.TryGetValue(name, out var old) ? old.Since : now,
-            name.Equals(attempted, StringComparison.OrdinalIgnoreCase) || old is null ? now : old.LastAttempt)).ToArray();
+        var targets = deferred.Select(name =>
+        {
+            var since = previous.TryGetValue(name, out var old) ? old.Since : now;
+            var last = name.Equals(attempted, StringComparison.OrdinalIgnoreCase) || old is null ? now : old.LastAttempt;
+            // A clock set back after Since must not write an entry that reads as invalid and empties the queue.
+            return new PendingReplica(name, since, last < since ? since : last);
+        }).ToArray();
         string path = PendingPath(state);
         if (targets.Length == 0) { File.Delete(path); return; }
         AtomicFile.Replace(path, Json.Serialize(new PendingReplicas(1, config.LibraryId, targets)));

@@ -335,4 +335,14 @@ public sealed class AscentSyncTests : IDisposable
             new AscentManifest(AscentManifest.CurrentFormat, "fedcba9876543210fedcba9876543210", null, new Dictionary<string, long>())));
         Assert.Throws<UnsafeOperationException>(() => Sync(a).Plan());
     }
+
+    [Fact]
+    public void ManifestWithoutAFileListIsInvalidData()
+    {
+        var a = Pc(LocalA, "a");
+        File.WriteAllText(Path.Combine(a.State.Root, AscentManifest.FileName),
+            $$"""{ "format": 1, "libraryId": "{{Library}}", "lastSyncedAt": null, "files": null }""");
+        var error = Assert.Throws<InvalidDataException>(() => Sync(a).ReadManifest());
+        Assert.Contains("no file list", error.Message, StringComparison.Ordinal);
+    }
 }

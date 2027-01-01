@@ -88,8 +88,8 @@ includes .NET and rclone, and offers the WinFsp driver.
    the bundled WinFsp driver. The installer is not code-signed, so Windows
    may show an unknown-publisher warning; see
    [if Windows warns about the download](docs/updates.md#if-windows-warns-about-the-download).
-   Once Medal Sync is in winget, you can also
-   [install it with winget](docs/updates.md#install-with-winget).
+   Or run `winget install LarsonLogan.MedalSync` in a terminal; see
+   [install with winget](docs/updates.md#install-with-winget).
 2. **Check compatibility.** Run `medal-sync.exe compatibility` to confirm your
    installed Medal version and database are supported.
 3. **Configure.** Open **Medal Sync Setup Guide** from the Start menu, or
@@ -184,7 +184,7 @@ since the last version bump.
 More: [contributing](CONTRIBUTING.md) · [local development](docs/local-development.md) ·
 [tests](tests/README.md) · [changelog](CHANGELOG.md) ·
 [release process](docs/releases.md) · [versions and schemas](docs/versioning.md) ·
-[security](SECURITY.md) · [third-party dependencies](THIRD_PARTY.md)
+[security](SECURITY.md) · [privacy](PRIVACY.md) · [third-party dependencies](THIRD_PARTY.md)
 
 ## Help and contributing
 

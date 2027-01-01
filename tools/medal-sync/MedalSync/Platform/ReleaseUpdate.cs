@@ -228,7 +228,10 @@ internal static partial class ReleaseUpdate
         }
         finally
         {
-            if (File.Exists(partial)) File.Delete(partial);
+            // Best effort: a scanner briefly holding the file must not replace the real outcome (a failed
+            // verification or a cancellation) with an unrelated IOException.
+            try { File.Delete(partial); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -247,12 +250,17 @@ internal static partial class ReleaseUpdate
         {
             foreach (string directory in Directory.EnumerateDirectories(root))
             {
-                if (new DirectoryInfo(directory).Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
-                var file = new FileInfo(Path.Combine(directory, asset.Name));
-                if (!file.Exists || file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.Length != asset.Size) continue;
-                using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
-                if (Convert.ToHexString(SHA256.HashData(stream)).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
-                    return file.FullName;
+                // One unreadable folder (a file still held open, say) must not hide a good download in another.
+                try
+                {
+                    if (new DirectoryInfo(directory).Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                    var file = new FileInfo(Path.Combine(directory, asset.Name));
+                    if (!file.Exists || file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.Length != asset.Size) continue;
+                    using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    if (Convert.ToHexString(SHA256.HashData(stream)).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
+                        return file.FullName;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Try the next folder. */ }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Download again instead. */ }
@@ -264,10 +272,12 @@ internal static partial class ReleaseUpdate
 
     /// <summary>
     /// Best effort: removes download folders that hold only setups for this version or older, which are
-    /// already installed. Folders with any other content, newer setups or links are left alone.
+    /// already installed. Folders with any other content, newer setups or links are left alone. A download's
+    /// <c>.partial</c> file untouched for a day was left by a crash and is removed first, so its folder can qualify.
     /// </summary>
     internal static int CleanupDownloads(string root, string installed)
     {
+        var staleBefore = DateTime.UtcNow - TimeSpan.FromDays(1);
         if (!BuildVersion.TryParse(installed, out var current) || !Directory.Exists(root)) return 0;
         int removed = 0;
         try
@@ -278,6 +288,12 @@ internal static partial class ReleaseUpdate
                 {
                     var folder = new DirectoryInfo(directory);
                     if (folder.Attributes.HasFlag(FileAttributes.ReparsePoint) || folder.EnumerateDirectories().Any()) continue;
+                    // An in-progress download keeps writing (and holds the file open), so only an abandoned one is this old.
+                    foreach (var partial in folder.GetFiles("*.partial").Where(file => !file.Attributes.HasFlag(FileAttributes.ReparsePoint)
+                        && file.Name.Length == 32 + ".partial".Length && file.Name.EndsWith(".partial", StringComparison.Ordinal)
+                        && Guid.TryParseExact(file.Name[..32], "N", out _)
+                        && file.LastWriteTimeUtc < staleBefore))
+                        partial.Delete();
                     var files = folder.GetFiles();
                     bool installedOnly = files.All(file => !file.Attributes.HasFlag(FileAttributes.ReparsePoint)
                         && SetupFile().Match(file.Name) is { Success: true } match

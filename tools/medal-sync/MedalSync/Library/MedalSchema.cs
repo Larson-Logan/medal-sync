@@ -148,6 +148,14 @@ internal static partial class MedalSchema
             .Any(column => contents.Rows.Any(row => row[contents.ColumnIndex(column)] is null));
     }
 
+    /// <summary>The columns <see cref="ConvertSnapshot"/> drops when it fits <paramref name="snapshot"/> to an older schema.</summary>
+    public static IReadOnlyList<string> DroppedColumns(LibrarySnapshot snapshot, long targetVersion, string targetFingerprint)
+    {
+        int from = Rank(snapshot.SchemaVersion, snapshot.SchemaFingerprint);
+        int to = Rank(targetVersion, targetFingerprint);
+        return from < 0 || to < 0 || to >= from ? [] : Schemas.Skip(to + 1).Take(from - to).SelectMany(s => s.Columns).ToArray();
+    }
+
     /// <summary>
     /// The local library as the shared library of <paramref name="basis"/> holds it. Medal updates
     /// reach PCs on different days, so a PC can be a schema behind the generation it started from.
@@ -167,14 +175,6 @@ internal static partial class MedalSchema
     /// <paramref name="basis"/>. Schema 6 can also publish in schema 5 because it
     /// adds only local, derived data. Other newer schemas publish as themselves.
     /// </summary>
-    /// <summary>The columns <see cref="ConvertSnapshot"/> drops when it fits <paramref name="snapshot"/> to an older schema.</summary>
-    public static IReadOnlyList<string> DroppedColumns(LibrarySnapshot snapshot, long targetVersion, string targetFingerprint)
-    {
-        int from = Rank(snapshot.SchemaVersion, snapshot.SchemaFingerprint);
-        int to = Rank(targetVersion, targetFingerprint);
-        return from < 0 || to < 0 || to >= from ? [] : Schemas.Skip(to + 1).Take(from - to).SelectMany(s => s.Columns).ToArray();
-    }
-
     public static LibrarySnapshot Lift(LibrarySnapshot local, LibrarySnapshot basis, IReadOnlyCollection<string>? dropped = null)
     {
         int localRank = Rank(local.SchemaVersion, local.SchemaFingerprint);

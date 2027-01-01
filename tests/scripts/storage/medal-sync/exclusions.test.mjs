@@ -49,6 +49,21 @@ test('exclusion preview writes nothing; apply preserves hidden files, backs up o
   assert.deepEqual(fs.readdirSync(f.backup), directories);
 });
 
+test('the same ignore file named twice is planned and written once', { skip: !available }, t => {
+  const f = fixture(t);
+  const original = fs.readFileSync(f.files[1]);
+  // Another spelling of the first file's full path.
+  const again = path.dirname(f.files[0]) + path.sep + '.' + path.sep + '.stignore';
+  const result = run(f, true, '', { T_FILES: JSON.stringify([f.files[0], again]) });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.match(/Update: /g)?.length, 1, result.stdout);
+  const directories = fs.readdirSync(f.backup);
+  assert.equal(directories.length, 1);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.backup, directories[0], 'files.json'), 'utf8')).length, 1);
+  assert.equal(fs.readFileSync(f.files[0], 'utf8'), '/Videos/Clips\n// keep comments\n!important\n*.tmp\n');
+  assert.deepEqual(fs.readFileSync(f.files[1]), original);
+});
+
 test('exclusions refuse a backup inside a synced folder and an absent peer without partial writes', { skip: !available }, t => {
   const f = fixture(t);
   const original = fs.readFileSync(f.files[0]);

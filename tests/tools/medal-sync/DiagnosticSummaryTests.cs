@@ -262,6 +262,30 @@ public sealed class DiagnosticSummaryTests : IDisposable
     }
 
     [Fact]
+    public void APrivateValueSpellingTheReportsOwnWordsLeavesThemIntact()
+    {
+        // Target names are private values, but "cloud" and "medal" are also words of the report itself.
+        var config = Config();
+        var report = Parse(DiagnosticSummary.Build(Full() with
+        {
+            WindowsVersion = "10.0." + AccountId,
+            Config = config with
+            {
+                Replication = config.Replication! with
+                {
+                    Targets = [new ReplicaTarget("cloud", "canaryremote:CanaryCloudFolder/one"), new ReplicaTarget("medal", "canaryremote:CanaryCloudFolder/two")],
+                },
+            },
+            PendingCloudCopies = ["cloud"],
+        }));
+
+        Assert.Equal("medal-sync-diagnostic-summary", (string)report["kind"]!);
+        Assert.Equal(["cloud-copy-pending", "recovery-required"], report["refusals"]!.AsArray().Select(r => (string)r!));
+        Assert.Equal(["target-1", "target-2"], report["configuration"]!["cloudTargets"]!.AsArray().Select(t => (string)t!["target"]!));
+        Assert.Equal("10.0.[redacted]", (string)report["windows"]!["version"]!);
+    }
+
+    [Fact]
     public void TokensAreNewForEachExport()
     {
         var first = Parse(DiagnosticSummary.Build(Full()));

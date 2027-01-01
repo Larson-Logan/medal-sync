@@ -537,6 +537,28 @@ public sealed class ReplicationTests : IDisposable
         Assert.Empty(StorageReplication.Pending(state, config.LibraryId));
     }
 
+    [Fact]
+    public void ClockSetBackAfterADeferralKeepsTheCloudCopyPending()
+    {
+        var (config, state, snapshot) = WithReplica(required: false);
+        // Deferred while this PC's clock ran an hour fast, then corrected; an earlier version also recorded the attempt as earlier.
+        string path = Path.Combine(state.Root, "replication", "pending.json");
+        var ahead = DateTimeOffset.UtcNow.AddHours(1);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        AtomicFile.Replace(path, Json.Serialize(new PendingReplicas(1, config.LibraryId, [new("cloud", ahead, ahead.AddMinutes(-5))])));
+        var first = Assert.Single(StorageReplication.Pending(state, config.LibraryId));
+        Assert.Equal("cloud", first.Name);
+        Assert.Equal(first.Since, first.LastAttempt);
+
+        var store = ReadyStore(config, snapshot);
+        var retry = new ReadyReplicaRetry(config, state, store, () => { }, _ => throw new RcloneFailedException("offline"));
+        Assert.Equal(new[] { "cloud" }, retry.Apply(retry.Plan()).Deferred);
+        var pending = Assert.Single(StorageReplication.Pending(state, config.LibraryId));
+        Assert.Equal(first.Since, pending.Since);
+        var written = Assert.Single(Json.ReadFile<PendingReplicas>(path, "pending replicas").Targets);
+        Assert.True(written.LastAttempt >= written.Since);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

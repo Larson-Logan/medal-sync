@@ -151,7 +151,9 @@ file** empty, then use **Cloud sign-in**.
 3. Choose **Sign in** and approve access in the browser page that opens.
 
 When the check passes, the wizard fills in the credential file. Medal Sync
-never sees your password or token. For Google Drive, consider
+never sees your password, and never shows or logs the token. In cloud mode it
+reads the token from this file to call the provider's API for ownership records;
+see the [privacy policy](../PRIVACY.md#sign-ins-and-credentials). For Google Drive, consider
 [your own OAuth client](https://rclone.org/drive/#making-your-own-client-id);
 publish it, because a client left in *Testing* status expires every sign-in
 after seven days. Leave this section alone in server or local
