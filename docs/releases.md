@@ -406,8 +406,8 @@ and [security](../SECURITY.md) with it.
 
 Stable releases are submitted to the Windows Package Manager by the
 [winget workflow](../.github/workflows/winget.yml) when they are published.
-It writes the manifests with `scripts/new-winget-manifest.py`, and
-[Komac](https://github.com/russellbanks/Komac) opens the pull request in
+It writes the manifests with `scripts/new-winget-manifest.py`, commits them to a
+new branch of the maintainer's winget-pkgs fork and opens the pull request in
 `microsoft/winget-pkgs`. Betas are never submitted, and a version that already
 has an open pull request is refused.
 
@@ -443,8 +443,7 @@ merged in winget-pkgs by hand:
    a pull request. Answer the review until it is merged.
 4. Create a classic GitHub token with only the `public_repo` scope on the
    account that owns the fork, and save it as the `WINGET_TOKEN` repository
-   secret. Komac cannot open winget-pkgs pull requests with a fine-grained
-   token.
+   secret. A fine-grained token cannot open pull requests in winget-pkgs.
 5. Set the repository variable `WINGET_PACKAGE_IDENTIFIER` to
    `LarsonLogan.MedalSync`. Steps 4 and 5 can be done before step 3 is merged.
    From then on, every published stable release opens its own winget-pkgs pull
@@ -453,9 +452,11 @@ merged in winget-pkgs by hand:
    **dry run** to check the token, the fork and the manifests without opening a
    pull request, for example after replacing the token.
 
-Komac is pinned by version and SHA-256 in the workflow. Update both together.
-Komac writes its own schema version when it submits, so when you raise
-`MANIFEST_VERSION`, use a Komac release that supports the same version.
+Each branch starts from the fork's default branch, so the fork does not need to be
+in sync with `microsoft/winget-pkgs`. Starting from the newest winget-pkgs commit
+fails when it changed workflow files, because the token may not add those. Before
+it opens the pull request, the workflow checks that the branch adds only the three
+manifests. A dry run creates and checks the branch too, then deletes it.
 
 Repository visibility, branch/tag rules and vulnerability reporting remain
 separate GitHub settings. No build or test deploys onto a live library.

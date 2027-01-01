@@ -85,14 +85,15 @@ class WingetManifestTests(unittest.TestCase):
             self.assertTrue(text.endswith(f'ManifestVersion: {winget.MANIFEST_VERSION}\n'))
 
     def test_the_workflow_submits_these_manifests(self):
-        # `komac update` would rebuild the installers and lose the per-user and all-users entries.
         workflow = (ROOT / '.github/workflows/winget.yml').read_text(encoding='utf-8')
         self.assertIn('python3 scripts/new-winget-manifest.py ', workflow)
-        self.assertIn('/komac" submit ', workflow)
-        self.assertNotIn('/komac" update ', workflow)
-        # Komac reads DRY_RUN itself, so a dry run can never open a pull request.
         self.assertIn('DRY_RUN: ${{ inputs.dry_run || false }}', workflow)
-        self.assertIn("grep -q 'No valid packages'", workflow)
+        # The branch check and the dry run's exit come before the pull request.
+        check = workflow.index('compare/master...')
+        dry_run = workflow.index('if [ "$DRY_RUN" = true ]')
+        submit = workflow.index('gh api repos/microsoft/winget-pkgs/pulls ')
+        self.assertLess(check, dry_run)
+        self.assertLess(dry_run, submit)
 
     def test_refuses_betas_bad_hashes_and_mismatched_sidecars(self):
         sidecar = self.out / 'other.sha256'
