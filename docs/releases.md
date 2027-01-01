@@ -449,7 +449,9 @@ merged in winget-pkgs by hand:
    `LarsonLogan.MedalSync`. Steps 4 and 5 can be done before step 3 is merged.
    From then on, every published stable release opens its own winget-pkgs pull
    request once the package is in winget-pkgs. Choose **Run workflow** with a
-   version to submit a release that was skipped or to resubmit one.
+   version to submit a release that was skipped or to resubmit one. Turn on
+   **dry run** to check the token, the fork and the manifests without opening a
+   pull request, for example after replacing the token.
 
 Komac is pinned by version and SHA-256 in the workflow. Update both together.
 Komac writes its own schema version when it submits, so when you raise

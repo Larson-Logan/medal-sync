@@ -90,6 +90,9 @@ class WingetManifestTests(unittest.TestCase):
         self.assertIn('python3 scripts/new-winget-manifest.py ', workflow)
         self.assertIn('/komac" submit ', workflow)
         self.assertNotIn('/komac" update ', workflow)
+        # Komac reads DRY_RUN itself, so a dry run can never open a pull request.
+        self.assertIn('DRY_RUN: ${{ inputs.dry_run || false }}', workflow)
+        self.assertIn("grep -q 'No valid packages'", workflow)
 
     def test_refuses_betas_bad_hashes_and_mismatched_sidecars(self):
         sidecar = self.out / 'other.sha256'
