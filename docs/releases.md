@@ -450,9 +450,6 @@ merged in winget-pkgs by hand:
    From then on, every published stable release opens its own winget-pkgs pull
    request once the package is in winget-pkgs. Choose **Run workflow** with a
    version to submit a release that was skipped or to resubmit one.
-6. Add the `winget install` command to the website, and remove "once it is
-   available" from the README, [getting started](getting-started.md) and
-   [install with winget](updates.md#install-with-winget).
 
 Komac is pinned by version and SHA-256 in the workflow. Update both together.
 Komac writes its own schema version when it submits, so when you raise
