@@ -143,8 +143,8 @@ jobs:
             exit 1
           fi
           scopes="$(sed -n 's/^x-oauth-scopes: *//Ip' <<<"$user" | tr -d ' ')"
-          if ! grep -Eqx '(.*,)?(public_repo|repo)(,.*)?' <<<"$scopes"; then
-            echo "::error::WINGET_TOKEN must be a classic token with the public_repo scope."
+          if [ "$scopes" != public_repo ]; then
+            echo "::error::WINGET_TOKEN must be a classic token with only the public_repo scope."
             exit 1
           fi
           login="$(gh api user --jq .login)"
